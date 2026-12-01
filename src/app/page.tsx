@@ -1,6 +1,5 @@
 import Image from "next/image";
 import SignIn from "@/components/sign-in";
-import trailCover from "../../docs/images/readme-cover.png";
 
 export default function Home() {
   return (
@@ -18,7 +17,9 @@ export default function Home() {
         </div>
       </header>
       <Image
-        src={trailCover}
+        src="/trail-cover.png"
+        width={2172}
+        height={724}
         alt="Illustration of hikers sharing positions around an alpine lake"
         sizes="(min-width: 1152px) 1088px, 100vw"
         preload

@@ -4,7 +4,7 @@
 
 A small location-sharing prototype for outdoor groups inspired by Garmin friend tracking. GitHub sign-in opens a Leaflet map of saved coordinates.
 
-![Illustration of hikers and friends sharing trail locations](docs/images/readme-cover.png)
+![Illustration of hikers and friends sharing trail locations](public/trail-cover.png)
 
 _Concept artwork for the outdoor safety use case; it is not a screenshot of the app._
 
