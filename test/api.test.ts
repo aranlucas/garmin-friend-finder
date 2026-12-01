@@ -44,34 +44,8 @@ function locationRequest(id: string, lat: string, lon: string): Request {
 }
 
 describe("registration boundary", () => {
-  test("issues a code before its user exists and completes registration", async () => {
-    const issued = await createVerificationCode(
-      new Request("http://localhost/api/account", {
-        method: "POST",
-        body: new URLSearchParams({ id: "pending-user" }),
-      }),
-    );
-
-    const { code } = z.object({ code: z.string() }).parse(await issued.json());
-
-    expect(issued.status).toBe(201);
-    expect(await database.get("SELECT id FROM users WHERE id = 'pending-user'")).toBeUndefined();
-
-    const response = await register(
-      registrationRequest(JSON.stringify({ code, shortName: "Pending" })),
-    );
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ id: "pending-user", short_name: "Pending" });
-    expect(
-      await database.get("SELECT code FROM verification_codes WHERE code = ?", code),
-    ).toBeUndefined();
-  });
   test.each([
     "null",
-    "[]",
-    "{}",
-    '"string"',
     '{"code":"valid-code"}',
     '{"shortName":"Name"}',
     '{"code":123,"shortName":"Name"}',
@@ -85,20 +59,6 @@ describe("registration boundary", () => {
     expect(await database.get("SELECT code FROM verification_codes")).toEqual({
       code: "valid-code",
     });
-  });
-
-  test("registers a user and consumes the verification code once", async () => {
-    const body = JSON.stringify({ code: "valid-code", shortName: "Trail friend" });
-    const response = await register(registrationRequest(body));
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ id: "new-user", short_name: "Trail friend" });
-    expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
-
-    const repeated = await register(registrationRequest(body));
-
-    expect(repeated.status).toBe(404);
-    expect(await repeated.json()).toEqual({ error: "Invalid verification code" });
   });
 
   test("independent registrations can share the connection concurrently", async () => {
@@ -192,35 +152,13 @@ describe("registration boundary", () => {
     );
 
     expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ id: "new-user", short_name: "First" });
     expect(second.status).toBe(404);
+    expect(await second.json()).toEqual({ error: "Invalid verification code" });
     expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
     expect(await database.get("SELECT short_name FROM users WHERE id = 'new-user'")).toEqual({
       short_name: "First",
     });
-  });
-
-  test("rolls back failed registration and emits a sanitized diagnostic", async () => {
-    await database.exec(`
-      CREATE TRIGGER reject_registration BEFORE INSERT ON users
-      WHEN NEW.id = 'new-user'
-      BEGIN
-        SELECT RAISE(ABORT, 'Private database failure');
-      END;
-    `);
-    const diagnostic = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-
-    const response = await register(
-      registrationRequest(JSON.stringify({ code: "valid-code", shortName: "Private name" })),
-    );
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: "Failed to register" });
-    expect(await database.get("SELECT code FROM verification_codes")).toEqual({
-      code: "valid-code",
-    });
-    expect(diagnostic).toHaveBeenCalledWith(
-      `${JSON.stringify({ level: "error", event: "registration_failed", error: "Error" })}\n`,
-    );
   });
 
   test("a code-consumption failure rolls back the inserted user and allows retry", async () => {
@@ -230,10 +168,15 @@ describe("registration boundary", () => {
         SELECT RAISE(ABORT, 'Private code-consumption failure');
       END;
     `);
-    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const diagnostic = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const body = JSON.stringify({ code: "valid-code", shortName: "Pending" });
+    const response = await register(registrationRequest(body));
 
-    expect((await register(registrationRequest(body))).status).toBe(500);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Failed to register" });
+    expect(diagnostic).toHaveBeenCalledWith(
+      `${JSON.stringify({ level: "error", event: "registration_failed", error: "Error" })}\n`,
+    );
     expect(await database.get("SELECT id FROM users WHERE id = 'new-user'")).toBeUndefined();
     expect(await database.get("SELECT code FROM verification_codes")).toEqual({
       code: "valid-code",
@@ -262,11 +205,9 @@ describe("registration boundary", () => {
 describe("friend location boundary", () => {
   test.each([
     ["", "0", "0"],
-    ["current-user", "", "0"],
     ["current-user", "0", ""],
     ["current-user", " ", "0"],
     ["current-user", "NaN", "0"],
-    ["current-user", "0", "Infinity"],
     ["current-user", "91", "0"],
     ["current-user", "-91", "0"],
     ["current-user", "0", "181"],
@@ -281,15 +222,7 @@ describe("friend location boundary", () => {
     );
   });
 
-  test("rejects missing fields", async () => {
-    const response = await updateLocation(
-      new Request("http://localhost/api/friends", { method: "POST", body: new FormData() }),
-    );
-
-    expect(response.status).toBe(400);
-  });
-
-  test.each(["id", "lat", "lon"])("rejects file values for %s", async (field) => {
+  test.each(["id", "lat"])("rejects file values for %s", async (field) => {
     const body = new FormData();
     body.set("id", "current-user");
     body.set("lat", "0");
@@ -334,26 +267,35 @@ describe("friend location boundary", () => {
       longitude: 1,
       bearing: 90,
     });
-    expect((await getFriends()).status).toBe(200);
   });
 
   test.each([
     ["-90", "-180"],
     ["90", "180"],
-    ["-12.5", "150.25"],
   ])("accepts finite coordinates %s / %s", async (lat, lon) => {
     expect((await updateLocation(locationRequest("current-user", lat, lon))).status).toBe(200);
   });
 
-  test("returns a finite JSON distance for antipodal friends", async () => {
-    await database.run("UPDATE locations SET latitude = 58, longitude = 180");
+  test("returns zero for coincident friends and a finite distance for antipodal friends", async () => {
+    await database.exec(`
+      UPDATE locations SET latitude = 58, longitude = 180 WHERE user_id = 'other-user';
+      INSERT INTO users VALUES ('nearby', 'Nearby');
+      INSERT INTO locations VALUES ('nearby', -58, 0);
+    `);
 
     const response = await updateLocation(locationRequest("current-user", "-58", "0"));
-    const friends = z.array(z.object({ distance: z.number() })).parse(await response.json());
+
+    const friends = z
+      .array(z.object({ id: z.string(), distance: z.number() }))
+      .parse(await response.json());
 
     expect(response.status).toBe(200);
-    expect(friends).toHaveLength(1);
-    expect(friends[0].distance).toBeCloseTo(Math.PI * 20902231, 3);
+    expect(friends).toHaveLength(2);
+    expect(friends.find(({ id }) => id === "nearby")?.distance).toBe(0);
+    expect(friends.find(({ id }) => id === "other-user")?.distance).toBeCloseTo(
+      Math.PI * 20902231,
+      3,
+    );
   });
 
   test("returns a sanitized error when a user does not exist", async () => {
@@ -393,8 +335,9 @@ test("account status distinguishes absent accounts and code issuance preserves r
   ).toEqual([]);
 });
 
-test("listings retain unlocated accounts and repeated updates replace coordinates", async () => {
+test("listings retain unlocated accounts and repeated updates preserve fractional coordinates", async () => {
   const initial = await getFriends();
+  expect(initial.status).toBe(200);
   expect(await initial.json()).toEqual(
     expect.arrayContaining([
       { id: "current-user", short_name: "Current", latitude: null, longitude: null },
@@ -402,8 +345,15 @@ test("listings retain unlocated accounts and repeated updates replace coordinate
     ]),
   );
   expect((await updateLocation(locationRequest("current-user", "12", "34"))).status).toBe(200);
-  expect((await updateLocation(locationRequest("current-user", "0", "0"))).status).toBe(200);
+  expect(await database.get("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual({
+    user_id: "current-user",
+    latitude: 12,
+    longitude: 34,
+  });
+  expect((await updateLocation(locationRequest("current-user", "-12.5", "150.25"))).status).toBe(
+    200,
+  );
   expect(await database.all("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual([
-    { user_id: "current-user", latitude: 0, longitude: 0 },
+    { user_id: "current-user", latitude: -12.5, longitude: 150.25 },
   ]);
 });

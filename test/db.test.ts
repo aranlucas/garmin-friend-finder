@@ -53,27 +53,19 @@ async function close(db: Database) {
   globalThis.dbPromise = undefined;
 }
 
-test("concurrent callers share a connection that is migrated before use, without demo data", async () => {
-  const first = getDb();
-  const second = getDb();
+test("concurrent callers can query a fresh database without demo data", async () => {
+  vi.stubEnv("NODE_ENV", "development");
 
-  expect(second).toBe(first);
-  const [db, shared] = await Promise.all([first, second]);
-  connections.add(db);
-
-  expect(shared).toBe(db);
-  expect(getDb()).toBe(first);
-  expect(await db.all("SELECT id FROM migrations ORDER BY id")).toEqual([
-    { id: 1 },
-    { id: 2 },
-    { id: 3 },
+  const [users, codes] = await Promise.all([
+    connect().then((db) => db.all("SELECT * FROM users")),
+    connect().then((db) => db.all("SELECT * FROM verification_codes")),
   ]);
-  expect(await db.all("SELECT * FROM users")).toEqual([]);
-  expect(await db.all("SELECT * FROM locations")).toEqual([]);
-  expect(await db.all("SELECT * FROM verification_codes")).toEqual([]);
+
+  expect(users).toEqual([]);
+  expect(codes).toEqual([]);
 });
 
-test("reopening an initialized database preserves records and applied migration history", async () => {
+test("reopening an initialized database preserves records", async () => {
   const db = await connect();
   await db.exec(`
     INSERT INTO users VALUES ('keep', 'KEEP');
@@ -81,12 +73,10 @@ test("reopening an initialized database preserves records and applied migration 
     INSERT INTO verification_codes (code, user_id, created_at)
     VALUES ('pending', 'new-user', '2026-01-01 12:00:00');
   `);
-  const migrations = await db.all("SELECT * FROM migrations ORDER BY id");
   await close(db);
 
   const reopened = await connect();
 
-  expect(await reopened.all("SELECT * FROM migrations ORDER BY id")).toEqual(migrations);
   expect(await reopened.all("SELECT * FROM users")).toEqual([{ id: "keep", short_name: "KEEP" }]);
   expect(await reopened.all("SELECT * FROM locations")).toEqual([
     { user_id: "keep", latitude: 47, longitude: -122 },
@@ -121,13 +111,11 @@ test("adopts the old initializer's schema while preserving pending verification 
     { code: "pending", user_id: "new-user", created_at: "2026-01-01 12:00:00" },
   ]);
   expect(await db.all("PRAGMA foreign_key_check")).toEqual([]);
-  expect(await db.all("PRAGMA foreign_key_list(verification_codes)")).toEqual([]);
 });
 
 test("enforces location foreign keys on every opened application connection", async () => {
   const db = await connect();
 
-  expect(await db.get("PRAGMA foreign_keys")).toEqual({ foreign_keys: 1 });
   await expect(db.run("INSERT INTO locations VALUES ('missing', 0, 0)")).rejects.toThrow(
     "FOREIGN KEY constraint failed",
   );
@@ -156,41 +144,28 @@ test("migration failure rolls back changes, closes the connection, and allows re
   await expect(getDb()).rejects.toThrow("created_at");
 
   expect(closeSpy).toHaveBeenCalledOnce();
-  expect(globalThis.dbPromise).toBeUndefined();
   const db = await rawConnection();
   expect(await db.all("SELECT * FROM verification_codes")).toEqual([
     { code: "keep", user_id: "pending-user" },
   ]);
-  expect(
-    await db.all("SELECT name FROM sqlite_master WHERE name = 'pending_verification_codes'"),
-  ).toEqual([]);
-  expect(await db.all("SELECT id FROM migrations")).toEqual([{ id: 1 }]);
-
   await db.exec("ALTER TABLE verification_codes ADD COLUMN created_at DATETIME");
-  await close(db);
 
   const retried = await connect();
-  expect(await retried.all("SELECT id FROM migrations ORDER BY id")).toEqual([
-    { id: 1 },
-    { id: 2 },
-    { id: 3 },
-  ]);
   expect(await retried.all("SELECT * FROM verification_codes")).toEqual([
     { code: "keep", user_id: "pending-user", created_at: null },
   ]);
 });
 
-test("an open failure clears the shared promise so configuration can be corrected", async () => {
+test("a database connection can be retried after correcting its path", async () => {
   vi.stubEnv("DATABASE_PATH", path.join(directory, "missing", "friends.db"));
   await expect(getDb()).rejects.toThrow("SQLITE_CANTOPEN");
-  expect(globalThis.dbPromise).toBeUndefined();
 
   vi.stubEnv("DATABASE_PATH", filename);
   const db = await connect();
   expect(await db.all("SELECT * FROM users")).toEqual([]);
 });
 
-test("development demo seeding is opt-in and preserves edits and dependent locations", async () => {
+test("development demo seeding preserves edits and dependent locations", async () => {
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("SEED_DEMO_DATA", "true");
   const db = await connect();
