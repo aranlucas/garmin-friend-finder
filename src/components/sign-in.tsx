@@ -7,19 +7,15 @@ export default async function SignIn() {
 
   if (session) {
     return (
-      <div className="flex flex-col items-center gap-4">
-        <div className="flex gap-4">
-          <Link href="/account/register" className={buttonVariants()}>
-            Register Device
-          </Link>
-        </div>
-      </div>
+      <Link href="/account/register" className={buttonVariants()}>
+        Register Device
+      </Link>
     );
   }
 
   return (
     <Link href="/api/auth/signin" className={buttonVariants()}>
-      Get started
+      Sign in with GitHub
     </Link>
   );
 }

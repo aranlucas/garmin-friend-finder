@@ -50,7 +50,12 @@ export default function FriendsMap({ friends }: Readonly<FriendsMapProps>) {
     >
       <TileLayer attribution={MAP_CONFIG.ATTRIBUTION} url={MAP_CONFIG.TILE_URL} />
       {friends.map((friend) => (
-        <Marker key={friend.id} position={[friend.latitude, friend.longitude]} icon={FRIEND_ICON}>
+        <Marker
+          key={friend.id}
+          alt={friend.short_name}
+          position={[friend.latitude, friend.longitude]}
+          icon={FRIEND_ICON}
+        >
           <Popup className="text-sm font-medium">{friend.short_name}</Popup>
         </Marker>
       ))}
