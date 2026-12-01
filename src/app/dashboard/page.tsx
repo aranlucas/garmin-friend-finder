@@ -15,26 +15,24 @@ export default async function DashboardPage() {
   const friends = await getFriendsWithLocations();
 
   return (
-    <main className="flex min-h-screen flex-col items-center gap-8 p-8">
-      <header className="flex w-full max-w-5xl items-center justify-between">
+    <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-8 sm:px-8">
+      <header className="flex flex-col gap-2">
         <h1 className="text-4xl font-bold">Friend Locations</h1>
+        <p className="text-muted-foreground">Last shared positions from registered devices.</p>
       </header>
 
-      <section className="w-full max-w-5xl" aria-label="Map showing friend locations">
-        <div className="aspect-21/9 overflow-hidden rounded-lg shadow-lg">
+      <section className="w-full" aria-label="Map showing friend locations">
+        <div className="h-80 overflow-hidden rounded-lg border sm:h-96">
           <MapWrapper friends={friends} />
         </div>
       </section>
 
-      <section className="w-full max-w-2xl" aria-label="Friends list">
-        <div className="grid gap-4">
+      <section className="w-full" aria-label="Friends list">
+        <div className="divide-y">
           {friends.map((friend) => (
-            <div
-              key={friend.id}
-              className="rounded-lg border bg-card p-4 text-card-foreground shadow-sm"
-            >
-              <h2 className="text-xl font-semibold">{friend.short_name}</h2>
-              <p className="text-muted-foreground">
+            <div key={friend.id} className="grid gap-1 py-4 sm:grid-cols-2 sm:items-baseline">
+              <h2 className="text-lg font-semibold wrap-anywhere">{friend.short_name}</h2>
+              <p className="text-muted-foreground tabular-nums">
                 Location: {friend.latitude.toFixed(6)}, {friend.longitude.toFixed(6)}
               </p>
             </div>
@@ -43,10 +41,11 @@ export default async function DashboardPage() {
 
         {friends.length === 0 && (
           <p className="text-center text-muted-foreground">
-            No friends found. Add some friends to get started!
+            No saved positions yet. Friends appear here once their registered device shares
+            coordinates.
           </p>
         )}
       </section>
-    </main>
+    </div>
   );
 }
