@@ -321,9 +321,7 @@ describe("friend location boundary", () => {
       longitude: 0,
     });
 
-    const friends = z
-      .array(z.object({ distance: z.number() }).passthrough())
-      .parse(await response.json());
+    const friends = z.array(z.looseObject({ distance: z.number() })).parse(await response.json());
 
     expect(friends).toHaveLength(1);
     const { distance, ...friend } = friends[0];
