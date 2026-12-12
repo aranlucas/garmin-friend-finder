@@ -39,7 +39,7 @@ test("registration displays network failure and restores the submit button", asy
 
   expect(await screen.findByRole("alert")).toHaveProperty(
     "textContent",
-    "Unable to register. Check your connection and try again.",
+    "We couldn’t confirm registration. Check your connection and try again.",
   );
   expect(screen.getByRole("button", { name: "Register" })).toHaveProperty("disabled", false);
   expect(push).not.toHaveBeenCalled();
@@ -62,4 +62,40 @@ test("registration disables repeat clicks while its request is pending", async (
   );
   expect(push).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Register" })).toHaveProperty("disabled", false);
+});
+
+test("a used code after a lost response does not imply the first attempt failed", async () => {
+  const fetchRequest = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("Response lost"))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+  const push = renderRegistration();
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+
+  expect(await screen.findByRole("alert")).toHaveProperty(
+    "textContent",
+    "This code is invalid or already used. Your earlier attempt may have succeeded. Check your device before requesting a new code.",
+  );
+  expect(fetchRequest).toHaveBeenCalledTimes(2);
+  expect(fetchRequest.mock.calls[1]?.[1]?.body).toEqual(fetchRequest.mock.calls[0]?.[1]?.body);
+  expect(push).not.toHaveBeenCalled();
+});
+
+test("a different invalid code after a lost response gets the usual validation error", async () => {
+  vi.spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("Response lost"))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  renderRegistration();
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+  await screen.findByRole("alert");
+  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "another-code" } });
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+
+  expect(await screen.findByRole("alert")).toHaveProperty(
+    "textContent",
+    "Registration failed. Check your code and try again.",
+  );
 });
