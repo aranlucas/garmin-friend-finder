@@ -83,6 +83,21 @@ describe("registration boundary", () => {
     ]);
   });
 
+  test("retrying after a lost registration response leaves exactly one account", async () => {
+    const body = JSON.stringify({ code: "valid-code", shortName: "Trail friend" });
+    const first = await register(registrationRequest(body));
+    expect(first.status).toBe(200);
+
+    const retry = await register(registrationRequest(body));
+    expect(retry.status).toBe(404);
+    expect(await database.all("SELECT id, short_name FROM users ORDER BY id")).toEqual([
+      { id: "current-user", short_name: "Current" },
+      { id: "new-user", short_name: "Trail friend" },
+      { id: "other-user", short_name: "Other" },
+    ]);
+    expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
+  });
+
   test("a code can only win one concurrent registration", async () => {
     const responses = await Promise.all([
       register(registrationRequest(JSON.stringify({ code: "valid-code", shortName: "First" }))),

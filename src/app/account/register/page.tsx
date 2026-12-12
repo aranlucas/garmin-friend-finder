@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 export default function RegisterPage() {
   const router = useRouter();
   const [errorMessage, setErrorMessage] = useState("");
+  const [unconfirmedCode, setUnconfirmedCode] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -31,6 +32,10 @@ export default function RegisterPage() {
 
       if (response.ok) {
         router.push("/");
+      } else if (response.status === 404 && formData.code === unconfirmedCode) {
+        setErrorMessage(
+          "This code is invalid or already used. Your earlier attempt may have succeeded. Check your device before requesting a new code.",
+        );
       } else {
         setErrorMessage("Registration failed. Check your code and try again.");
       }
@@ -41,7 +46,8 @@ export default function RegisterPage() {
 
   const onSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     void handleSubmit(event).catch(() => {
-      setErrorMessage("Unable to register. Check your connection and try again.");
+      setUnconfirmedCode(formData.code);
+      setErrorMessage("We couldn’t confirm registration. Check your connection and try again.");
     });
   };
 
