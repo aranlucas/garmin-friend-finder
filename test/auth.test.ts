@@ -13,7 +13,7 @@ test("only verified shared subjects in the current group get access", async () =
   try {
     vi.stubEnv("BETTER_AUTH_URL", origin);
     vi.stubEnv("BETTER_AUTH_CLIENT_ID", "test");
-    vi.stubEnv("BETTER_AUTH_CLIENT_SECRET", "test-secret");
+    vi.stubEnv("BETTER_AUTH_CLIENT_SECRET", "fixture");
     vi.stubEnv("BETTER_AUTH_SECRET", crypto.randomUUID());
     vi.stubEnv("ALLOWED_USER_SUBS", "");
     await expect(createAuth(db, upstream.issuer)).rejects.toThrow("ALLOWED_USER_SUBS");
@@ -30,7 +30,15 @@ test("only verified shared subjects in the current group get access", async () =
       user: { id: "member-A", name: "Member", email: "member-a@example.test" },
     });
 
-    for (const error of ["issuer", "audience", "expired", "signature", "scope", "nonce"]) {
+    for (const error of [
+      "issuer",
+      "audience",
+      "expired",
+      "signature",
+      "scope",
+      "nonce",
+      "mismatch",
+    ]) {
       expect(
         // oxlint-disable-next-line no-await-in-loop -- The mock issuer serves one authorization code at a time.
         (await upstream.login(local.handler, origin, "member-A", error)).cookie,
@@ -39,9 +47,14 @@ test("only verified shared subjects in the current group get access", async () =
     }
 
     // Even a valid UserInfo response cannot replace a nonce-bound ID token.
+    const beforeMissing = upstream.userInfoRequests();
     const missing = await upstream.login(local.handler, origin, "member-B", "absent");
     expect(missing.cookie).toBeUndefined();
-    expect(upstream.userInfoRequests()).toBe(0);
+    expect(upstream.userInfoRequests()).toBe(beforeMissing);
+    const fallback = await upstream.login(local.handler, origin, "member-B", "no-email");
+    expect(
+      (await readMember(local, new Headers({ cookie: fallback.cookie ?? "" })))?.user.email,
+    ).toBe("member-b@users.sidequest.invalid");
 
     expect((await upstream.login(local.handler, origin, "outside")).cookie).toBeUndefined();
     vi.stubEnv("ALLOWED_USER_SUBS", "member-B");
@@ -63,7 +76,7 @@ test.each([
   try {
     vi.stubEnv("BETTER_AUTH_URL", origin);
     vi.stubEnv("BETTER_AUTH_CLIENT_ID", "test");
-    vi.stubEnv("BETTER_AUTH_CLIENT_SECRET", "test-secret");
+    vi.stubEnv("BETTER_AUTH_CLIENT_SECRET", "fixture");
     vi.stubEnv("BETTER_AUTH_SECRET", crypto.randomUUID());
     vi.stubEnv("ALLOWED_USER_SUBS", "member-A");
     const local = await createAuth(db, upstream.issuer);
@@ -72,5 +85,21 @@ test.each([
   } finally {
     upstream.close();
     db.close();
+  }
+});
+
+test("the confidential issuer rejects POST body credentials", async () => {
+  const upstream = await mockIssuer();
+
+  try {
+    const response = await fetch(upstream.issuer + "/token", {
+      method: "POST",
+      body: new URLSearchParams({ client_id: "test", client_secret: "fixture" }),
+    });
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "invalid_client" });
+  } finally {
+    upstream.close();
   }
 });

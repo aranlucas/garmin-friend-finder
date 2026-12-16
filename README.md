@@ -26,7 +26,7 @@ and give it privately to that friend. Verify each account's user ID (`sub`).
 
 Use **Create client** on [Auth's operator page](https://auth.aranlucas.workers.dev/account/operator)
 after a recent sign-in with MFA. Register Friend Finder as a confidential web client
-with authorization code, PKCE, client_secret_post and scopes `openid profile email`.
+with authorization code, PKCE, client_secret_basic and scopes `openid profile email`.
 The development callback is `https://garmin-friend-finder.localhost/api/auth/callback/sidequest`.
 Register a separate client per deployment with the exact public origin followed by
 `/api/auth/callback/sidequest`. Sign-out is local. Leave post-logout URLs empty.

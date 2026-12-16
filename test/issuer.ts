@@ -20,15 +20,20 @@ export async function mockIssuer(
   const server = createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
 
-    if (req.url === "/userinfo") {
+    if (req.url === "/oauth2/userinfo") {
       userInfoRequests++;
+
+      if (req.headers.authorization !== "Bearer fixture") {
+        res.writeHead(401).end();
+
+        return;
+      }
 
       return void res.end(
         JSON.stringify({
-          sub,
-          id: sub,
-          name: "Fallback",
-          email: sub + "@example.test",
+          sub: fault === "mismatch" ? "other" : sub,
+          name: "Member",
+          email: fault === "no-email" ? undefined : sub + "@example.test",
           email_verified: true,
         }),
       );
@@ -39,30 +44,46 @@ export async function mockIssuer(
     }
 
     if (req.url === "/token") {
-      void new SignJWT({
-        nonce: fault === "nonce" ? "wrong" : nonce,
-        name: "Member",
-        email: sub + "@example.test",
-        email_verified: true,
-      })
-        .setProtectedHeader({ alg: algorithm, kid: "test" })
-        .setIssuer(fault === "issuer" ? "https://invalid.example" : advertisedIssuer)
-        .setAudience(fault === "audience" ? "wrong" : "test")
-        .setSubject(sub)
-        .setIssuedAt()
-        .setExpirationTime(fault === "expired" ? 1 : "5m")
-        .sign(fault === "signature" ? other.privateKey : keys.privateKey)
-        .then((idToken) =>
-          res.end(
-            JSON.stringify({
-              access_token: "fixture",
-              token_type: "Bearer",
-              scope: fault === "scope" ? "openid email" : "openid profile email",
-              id_token: fault === "absent" ? undefined : idToken,
-            }),
-          ),
-        )
-        .catch(() => res.destroy());
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk: string) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        const params = new URLSearchParams(body);
+
+        if (
+          req.headers.authorization !== "Basic " + Buffer.from("test:fixture").toString("base64") ||
+          params.has("client_secret") ||
+          params.has("client_id")
+        ) {
+          res.writeHead(401).end(JSON.stringify({ error: "invalid_client" }));
+
+          return;
+        }
+
+        void new SignJWT({
+          nonce: fault === "nonce" ? "wrong" : nonce,
+        })
+          .setProtectedHeader({ alg: algorithm, kid: "test" })
+          .setIssuer(fault === "issuer" ? "https://invalid.example" : advertisedIssuer)
+          .setAudience(fault === "audience" ? "wrong" : "test")
+          .setSubject(sub)
+          .setIssuedAt()
+          .setExpirationTime(fault === "expired" ? 1 : "5m")
+          .sign(fault === "signature" ? other.privateKey : keys.privateKey)
+          .then((idToken) =>
+            res.end(
+              JSON.stringify({
+                access_token: "fixture",
+                token_type: "Bearer",
+                scope: fault === "scope" ? "openid email" : "openid profile email",
+                id_token: fault === "absent" ? undefined : idToken,
+              }),
+            ),
+          )
+          .catch(() => res.destroy());
+      });
 
       return;
     }
@@ -71,7 +92,7 @@ export async function mockIssuer(
       JSON.stringify({
         issuer: advertisedIssuer,
         authorization_endpoint: issuer + "/authorize",
-        userinfo_endpoint: issuer + "/userinfo",
+        userinfo_endpoint: issuer + "/oauth2/userinfo",
         token_endpoint: issuer + "/token",
         jwks_uri: issuer + "/keys",
         id_token_signing_alg_values_supported: [algorithm],

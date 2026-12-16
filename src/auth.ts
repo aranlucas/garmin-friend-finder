@@ -14,7 +14,14 @@ const sharedIssuer = "https://auth.aranlucas.workers.dev/api/auth";
 const memberClaims = z.object({
   iss: z.literal(sharedIssuer),
   sub: z.string().min(1),
-  email: z.string().min(1),
+});
+
+const profileSchema = z.object({
+  sub: z.string().min(1),
+  email: z
+    .string()
+    .transform((value) => value.trim() || undefined)
+    .nullish(),
   email_verified: z.boolean().default(false),
   name: z.string().nullish(),
   picture: z.string().nullish(),
@@ -31,6 +38,31 @@ function required(key: string) {
   }
 
   return value;
+}
+
+async function memberProfile(discoveryBase: string, accessToken: string, sub: string) {
+  const response = await fetch(discoveryBase + "/oauth2/userinfo", {
+    headers: { Authorization: "Bearer " + accessToken },
+    redirect: "error",
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const { data: profile } = profileSchema.safeParse(await response.json());
+
+  if (!profile || profile.sub !== sub) {
+    return null;
+  }
+
+  return {
+    sub,
+    email: profile.email ?? sub + "@users.sidequest.invalid",
+    emailVerified: Boolean(profile.email && profile.email_verified),
+    name: profile.name ?? sub,
+    image: profile.picture ?? undefined,
+  };
 }
 
 export async function createAuth(database: DatabaseSync, discoveryBase = sharedIssuer) {
@@ -51,16 +83,17 @@ export async function createAuth(database: DatabaseSync, discoveryBase = sharedI
             discoveryUrl: discoveryBase + "/.well-known/openid-configuration",
             clientId: required("BETTER_AUTH_CLIENT_ID"),
             clientSecret: required("BETTER_AUTH_CLIENT_SECRET"),
-            tokenEndpointAuth: { method: "client_secret_post" },
+            tokenEndpointAuth: { method: "client_secret_basic" },
             scopes,
             pkce: true,
             requireIdTokenVerification: true,
             disableProviderLogout: true,
             // Better Auth verifies present ID tokens (including signature and nonce)
-            // before this hook. Never fall back to the UserInfo endpoint.
+            // before this hook. UserInfo can only enrich that verified identity.
             getUserInfo: async (tokens) => {
               if (
                 !tokens.idToken ||
+                !tokens.accessToken ||
                 decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
                 !scopes.every((scope) => tokens.scopes?.includes(scope))
               ) {
@@ -73,13 +106,7 @@ export async function createAuth(database: DatabaseSync, discoveryBase = sharedI
                 return null;
               }
 
-              return {
-                sub: claims.sub,
-                email: claims.email,
-                emailVerified: claims.email_verified,
-                name: claims.name ?? claims.sub,
-                image: claims.picture ?? undefined,
-              };
+              return memberProfile(discoveryBase, tokens.accessToken, claims.sub);
             },
           },
         ],
