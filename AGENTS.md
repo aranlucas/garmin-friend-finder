@@ -14,7 +14,7 @@ Before adding a script file (`scripts/`, `bin/`, `tools/`, root `*.sh|*.py|*.mjs
 Before hand-writing general-purpose code, use a well-maintained library: actively released, widely adopted, typed, and a fit for this stack. Reach for one already in the dependencies first. Write custom code for domain logic and for the glue no library covers. A PR that adds a dependency says why it was picked; a PR that hand-writes something a library covers names the library and why it didn't fit.
 
 - Maps and markers → react-leaflet with leaflet.
-- Authentication and session state → next-auth.
+- Authentication and session state → Better Auth.
 - SQLite access → sqlite with sqlite3.
 
 ## Tests: behavior first

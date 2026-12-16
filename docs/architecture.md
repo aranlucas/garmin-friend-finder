@@ -2,10 +2,10 @@
 
 ## Access model
 
-Only GitHub accounts whose numeric user IDs are listed in `ALLOWED_GITHUB_USER_IDS` can sign in.
-The [Auth.js callbacks](../src/auth.ts) key each session to that GitHub ID rather than to
-Auth.js's per-sign-in user ID. Every session read checks the allowlist again, so removing an ID
-signs that account out on its next request, and an empty allowlist admits no one.
+[Better Auth](../src/auth.ts) uses shared Auth through OIDC with PKCE. Only a
+verified subject listed in `ALLOWED_USER_SUBS` may sign in. The local SQLite
+session resolves to the linked provider account ID on each request. Removing a
+subject blocks access even with an existing session.
 
 Until private groups exist, the allowlist is the one group; the
 [roadmap](../ROADMAP.md#chosen-access-model) defines the intended invited-group boundary. The
@@ -21,13 +21,12 @@ The account status route uses the same sanitized error handling.
 
 ## Device ownership
 
-Registration stores the member's GitHub user ID in `users.owner_github_id`
-([migration 004](../db/migrations/004-device-owners.sql)). Devices registered before that
-migration have no owner: they are left out of every listing and reject updates. To keep one,
+Registration stores the member's shared subject in `users.owner_sub`
+([migration 005](../db/migrations/005-shared-owners.sql)). Use the [mapping procedure](../README.md#migrating-device-owners) for legacy owners. Unassigned devices have no subject: they are left out of every listing and reject updates. To keep one,
 assign its owner in SQLite:
 
 ```sql
-UPDATE users SET owner_github_id = '<numeric GitHub user ID>' WHERE id = '<device ID>';
+UPDATE users SET owner_sub = '<shared subject>' WHERE id = '<device ID>';
 ```
 
 Verification codes are retired. A code returned to whoever named a device ID proved nothing,
@@ -40,13 +39,13 @@ its ID.
 These are the current contracts, including their limitations. "Member" means a signed-in
 account on the allowlist; other callers get 401.
 
-| Method and path                    | Input                                    | Response and failures                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ---------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/account`                 | Query `id`                               | Members only. 200 `{}` when a device with that ID exists, whoever owns it; otherwise 204. Missing/blank IDs return 400; storage failures return a sanitized 500.                                                                                                                                                                                                                                                                              |
-| `POST /api/account/register`       | JSON `{ id: string, shortName: string }` | Members only. 200 `{ id, short_name }` for a new device owned by the caller; 400 for malformed JSON, wrong field types, or a blank ID or name; 409 when any device, including an unowned legacy one, already has the ID; 500 with a generic message and sanitized diagnostic for storage failures. No maximum string lengths are imposed.                                                                                                     |
-| `GET /api/friends`                 | None                                     | Members only. Devices owned by current members, with coordinates or null coordinates; 500 `{ error: "database error" }` on storage failure. No pagination.                                                                                                                                                                                                                                                                                    |
-| `POST /api/friends`                | Form `id`, `lat`, `lon`                  | Members only, checked before the body is read. Validates nonempty ID and finite latitude/longitude in `[-90, 90]` / `[-180, 180]` (400). Stores the location only for a device the caller owns; any other ID returns 404 `{ error: "device not found" }` without revealing whether it exists. Returns the group's other located devices with `bearing` in degrees `[0, 360)` and `distance` in feet. Storage failures return a sanitized 500. |
-| `GET/POST /api/auth/[...nextauth]` | Auth.js protocol                         | Delegated to Auth.js. The `signIn` callback refuses accounts outside the allowlist.                                                                                                                                                                                                                                                                                                                                                           |
+| Method and path                | Input                                    | Response and failures                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/account`             | Query `id`                               | Members only. 200 `{}` when a device with that ID exists, whoever owns it; otherwise 204. Missing/blank IDs return 400; storage failures return a sanitized 500.                                                                                                                                                                                                                                                                              |
+| `POST /api/account/register`   | JSON `{ id: string, shortName: string }` | Members only. 200 `{ id, short_name }` for a new device owned by the caller; 400 for malformed JSON, wrong field types, or a blank ID or name; 409 when any device, including an unowned legacy one, already has the ID; 500 with a generic message and sanitized diagnostic for storage failures. No maximum string lengths are imposed.                                                                                                     |
+| `GET /api/friends`             | None                                     | Members only. Devices owned by current members, with coordinates or null coordinates; 500 `{ error: "database error" }` on storage failure. No pagination.                                                                                                                                                                                                                                                                                    |
+| `POST /api/friends`            | Form `id`, `lat`, `lon`                  | Members only, checked before the body is read. Validates nonempty ID and finite latitude/longitude in `[-90, 90]` / `[-180, 180]` (400). Stores the location only for a device the caller owns; any other ID returns 404 `{ error: "device not found" }` without revealing whether it exists. Returns the group's other located devices with `bearing` in degrees `[0, 360)` and `distance` in feet. Storage failures return a sanitized 500. |
+| `GET/POST /api/auth/[...auth]` | Better Auth                              | Shared sign-in, callback, member session and local sign-out.                                                                                                                                                                                                                                                                                                                                                                                  |
 
 `POST /api/account` no longer issues verification codes; Next.js answers 405.
 

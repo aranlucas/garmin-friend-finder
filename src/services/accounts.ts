@@ -16,7 +16,7 @@ export function registerAccount(
   shortName: string,
 ): Promise<Account | undefined> {
   return db.get<Account>(
-    `INSERT INTO users (id, short_name, owner_github_id) VALUES (?, ?, ?)
+    `INSERT INTO users (id, short_name, owner_sub) VALUES (?, ?, ?)
      ON CONFLICT(id) DO NOTHING
      RETURNING id, short_name`,
     [id, shortName, ownerId],

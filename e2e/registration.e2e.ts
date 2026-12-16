@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { encode } from "next-auth/jwt";
+import { mockIssuer } from "../test/issuer";
 import { z } from "zod";
 
-// GitHub OAuth cannot run in CI, so the test signs Auth.js session cookies with the app's
-// disposable AUTH_SECRET. Over plain http, Auth.js reads this cookie name.
-const sessionCookie = "authjs.session-token";
+const sessionCookie = "better-auth.session_token";
 
 const savedFriends = z.array(
   z.object({
@@ -16,14 +14,6 @@ const savedFriends = z.array(
     longitude: z.number().nullable(),
   }),
 );
-
-function sessionToken(githubUserId: string): Promise<string> {
-  return encode({
-    token: { sub: githubUserId, name: `Member ${githubUserId}` },
-    secret: z.string().min(1).parse(process.env.AUTH_SECRET),
-    salt: sessionCookie,
-  });
-}
 
 function signedIn(token: string) {
   return { cookie: `${sessionCookie}=${token}` };
@@ -35,77 +25,87 @@ test("a group member registers a device and shares its location only with the gr
   browser,
 }) => {
   const [ownerId, friendId] = z
-    .array(z.string().regex(/^\d+$/))
+    .array(z.string().min(1))
     .min(2)
-    .parse(process.env.ALLOWED_GITHUB_USER_IDS?.split(","));
+    .parse(process.env.ALLOWED_USER_SUBS?.split(","));
 
-  const [owner, friend, outsider] = await Promise.all([
-    sessionToken(ownerId),
-    sessionToken(friendId),
-    sessionToken("999999999999"),
-  ]);
+  const issuer = await mockIssuer(39518);
 
-  const id = `ci-${randomUUID()}`;
-  const takenId = `ci-taken-${randomUUID()}`;
+  const login = async (subject: string) =>
+    (await issuer.login((request) => fetch(request), app.baseUrl, subject)).cookie?.slice(
+      sessionCookie.length + 1,
+    );
 
-  const session = await fetch(`${app.baseUrl}/api/auth/session`);
+  try {
+    const owner = z.string().parse(await login(ownerId));
+    const friend = z.string().parse(await login(friendId));
+    expect(await login("outsider")).toBeUndefined();
 
-  expect(session.status).toBe(200);
-  expect(await session.json()).toBeNull();
-  expect((await fetch(`${app.baseUrl}/api/friends`)).status).toBe(401);
-  expect((await fetch(`${app.baseUrl}/api/friends`, { headers: signedIn(outsider) })).status).toBe(
-    401,
-  );
+    const outsider = "invalid";
+    const id = `ci-${randomUUID()}`;
+    const takenId = `ci-taken-${randomUUID()}`;
 
-  const friendRegistration = await fetch(`${app.baseUrl}/api/account/register`, {
-    method: "POST",
-    headers: { ...signedIn(friend), "Content-Type": "application/json" },
-    body: JSON.stringify({ id: takenId, shortName: "CI Friend" }),
-  });
+    const session = await fetch(`${app.baseUrl}/api/auth/get-session`);
 
-  expect(friendRegistration.status).toBe(200);
+    expect(session.status).toBe(200);
+    expect(await session.json()).toBeNull();
+    expect((await fetch(`${app.baseUrl}/api/friends`)).status).toBe(401);
+    expect(
+      (await fetch(`${app.baseUrl}/api/friends`, { headers: signedIn(outsider) })).status,
+    ).toBe(401);
 
-  await browser.setCookies([
-    { url: app.baseUrl, name: sessionCookie, value: owner, httpOnly: true, sameSite: "Lax" },
-  ]);
-  await app.open("/account/register");
-  await screen.getByLabel("Device ID", { exact: true }).fill(takenId);
-  await screen.getByLabel("Short Name").fill("CI Trail Friend");
-  await screen.getByRole("button", { name: "Register", exact: true }).tap();
-  await expect(
-    screen.getByRole("alert").filter({ hasText: "This device ID is already registered." }),
-  ).toContainText("This device ID is already registered.");
+    const friendRegistration = await fetch(`${app.baseUrl}/api/account/register`, {
+      method: "POST",
+      headers: { ...signedIn(friend), "Content-Type": "application/json" },
+      body: JSON.stringify({ id: takenId, shortName: "CI Friend" }),
+    });
 
-  await screen.getByLabel("Device ID", { exact: true }).fill(id);
-  await screen.getByRole("button", { name: "Register", exact: true }).tap();
-  await expect(browser).toHaveURL("/");
-  expect(
-    (await fetch(`${app.baseUrl}/api/account?id=${id}`, { headers: signedIn(owner) })).status,
-  ).toBe(200);
+    expect(friendRegistration.status).toBe(200);
 
-  const takeover = await fetch(`${app.baseUrl}/api/friends`, {
-    method: "POST",
-    headers: signedIn(friend),
-    body: new URLSearchParams({ id, lat: "45", lon: "45" }),
-  });
+    await browser.setCookies([
+      { url: app.baseUrl, name: sessionCookie, value: owner, httpOnly: true, sameSite: "Lax" },
+    ]);
+    await app.open("/account/register");
+    await screen.getByLabel("Device ID", { exact: true }).fill(takenId);
+    await screen.getByLabel("Short Name").fill("CI Trail Friend");
+    await screen.getByRole("button", { name: "Register", exact: true }).tap();
+    await expect(
+      screen.getByRole("alert").filter({ hasText: "This device ID is already registered." }),
+    ).toContainText("This device ID is already registered.");
 
-  expect(takeover.status).toBe(404);
+    await screen.getByLabel("Device ID", { exact: true }).fill(id);
+    await screen.getByRole("button", { name: "Register", exact: true }).tap();
+    await expect(browser).toHaveURL("/");
+    expect(
+      (await fetch(`${app.baseUrl}/api/account?id=${id}`, { headers: signedIn(owner) })).status,
+    ).toBe(200);
 
-  const location = await fetch(`${app.baseUrl}/api/friends`, {
-    method: "POST",
-    headers: signedIn(owner),
-    body: new URLSearchParams({ id, lat: "0", lon: "1" }),
-  });
+    const takeover = await fetch(`${app.baseUrl}/api/friends`, {
+      method: "POST",
+      headers: signedIn(friend),
+      body: new URLSearchParams({ id, lat: "45", lon: "45" }),
+    });
 
-  expect(location.status).toBe(200);
+    expect(takeover.status).toBe(404);
 
-  const friends = await fetch(`${app.baseUrl}/api/friends`, { headers: signedIn(friend) });
-  const saved = savedFriends.parse(await friends.json());
+    const location = await fetch(`${app.baseUrl}/api/friends`, {
+      method: "POST",
+      headers: signedIn(owner),
+      body: new URLSearchParams({ id, lat: "0", lon: "1" }),
+    });
 
-  expect(saved.find((device) => device.id === id)).toEqual({
-    id,
-    short_name: "CI Trail Friend",
-    latitude: 0,
-    longitude: 1,
-  });
+    expect(location.status).toBe(200);
+
+    const friends = await fetch(`${app.baseUrl}/api/friends`, { headers: signedIn(friend) });
+    const saved = savedFriends.parse(await friends.json());
+
+    expect(saved.find((device) => device.id === id)).toEqual({
+      id,
+      short_name: "CI Trail Friend",
+      latitude: 0,
+      longitude: 1,
+    });
+  } finally {
+    issuer.close();
+  }
 });

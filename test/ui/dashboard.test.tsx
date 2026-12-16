@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import type { Session } from "next-auth";
+import type { Session } from "@/auth";
 import { type Database } from "sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import DashboardPage from "@/app/dashboard/page";
@@ -21,13 +21,13 @@ let database: Database;
 let previousPromise: Promise<Database> | undefined;
 
 beforeEach(async () => {
-  vi.stubEnv("ALLOWED_GITHUB_USER_IDS", "1001,1002");
+  vi.stubEnv("ALLOWED_USER_SUBS", "1001,1002");
   auth.session = { user: { id: "1002", name: "Friend" }, expires: "2099-01-01T00:00:00.000Z" };
   previousPromise = globalThis.dbPromise;
   database = await openDatabase(":memory:");
   globalThis.dbPromise = Promise.resolve(database);
   await database.exec(`
-    INSERT INTO users (id, short_name, owner_github_id) VALUES
+    INSERT INTO users (id, short_name, owner_sub) VALUES
       ('zero', 'Equator friend', '1001'),
       ('former', 'Former member', '2001'),
       ('legacy', 'Unowned device', NULL);

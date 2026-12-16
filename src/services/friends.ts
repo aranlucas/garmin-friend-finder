@@ -13,7 +13,7 @@ export async function getGroupFriends(memberIds: readonly string[]): Promise<Fri
       l.longitude
     FROM users u
     LEFT JOIN locations l ON u.id = l.user_id
-    WHERE u.owner_github_id IN (SELECT value FROM json_each(?))`,
+    WHERE u.owner_sub IN (SELECT value FROM json_each(?))`,
     [JSON.stringify(memberIds)],
   );
 }
@@ -31,7 +31,7 @@ export async function getGroupFriendsWithLocations(
       l.longitude
     FROM locations l
     INNER JOIN users u ON l.user_id = u.id
-    WHERE u.owner_github_id IN (SELECT value FROM json_each(?))`,
+    WHERE u.owner_sub IN (SELECT value FROM json_each(?))`,
     [JSON.stringify(memberIds)],
   );
 }
@@ -47,7 +47,7 @@ export async function updateOwnedDeviceLocation(
 
   const result = await db.run(
     `INSERT INTO locations (user_id, latitude, longitude)
-     SELECT id, ?, ? FROM users WHERE id = ? AND owner_github_id = ?
+     SELECT id, ?, ? FROM users WHERE id = ? AND owner_sub = ?
      ON CONFLICT(user_id) DO UPDATE SET latitude = excluded.latitude, longitude = excluded.longitude`,
     [latitude, longitude, deviceId, ownerId],
   );
