@@ -1,24 +1,23 @@
 import { MapWrapper } from "@/components/map-wrapper";
-import { getFriendsWithLocations } from "@/services/friends";
-import { auth } from "@/auth";
+import { groupMemberIds } from "@/lib/group";
+import { currentMemberId } from "@/lib/member";
+import { getGroupFriendsWithLocations } from "@/services/friends";
 import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const session = await auth();
-
-  if (!session) {
+  if (!(await currentMemberId())) {
     redirect("/");
   }
 
-  const friends = await getFriendsWithLocations();
+  const friends = await getGroupFriendsWithLocations(groupMemberIds());
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-8 sm:px-8">
       <header className="flex flex-col gap-2">
         <h1 className="text-4xl font-bold">Friend Locations</h1>
-        <p className="text-muted-foreground">Last shared positions from registered devices.</p>
+        <p className="text-muted-foreground">Last shared positions from your group’s devices.</p>
       </header>
 
       <section className="w-full" aria-label="Map showing friend locations">

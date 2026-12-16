@@ -26,7 +26,7 @@ function renderRegistration() {
       <RegisterPage />
     </AppRouterContext.Provider>,
   );
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "valid-code" } });
+  fireEvent.change(screen.getByLabelText("Device ID"), { target: { value: "trail-watch" } });
   fireEvent.change(screen.getByLabelText("Short Name"), { target: { value: "Trail friend" } });
 
   return push;
@@ -58,17 +58,17 @@ test("registration disables repeat clicks while its request is pending", async (
   pending.resolve(new Response(null, { status: 400 }));
   expect(await screen.findByRole("alert")).toHaveProperty(
     "textContent",
-    "Registration failed. Check your code and try again.",
+    "Registration failed. Check the device ID and try again.",
   );
   expect(push).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Register" })).toHaveProperty("disabled", false);
 });
 
-test("a used code after a lost response does not imply the first attempt failed", async () => {
+test("an already registered device after a lost response does not imply the first attempt failed", async () => {
   const fetchRequest = vi
     .spyOn(globalThis, "fetch")
     .mockRejectedValueOnce(new Error("Response lost"))
-    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    .mockResolvedValueOnce(new Response(null, { status: 409 }));
 
   const push = renderRegistration();
   fireEvent.click(screen.getByRole("button", { name: "Register" }));
@@ -77,25 +77,37 @@ test("a used code after a lost response does not imply the first attempt failed"
 
   expect(await screen.findByRole("alert")).toHaveProperty(
     "textContent",
-    "This code is invalid or already used. Your earlier attempt may have succeeded. Check your device before requesting a new code.",
+    "This device is already registered. Your earlier attempt may have succeeded. Check the dashboard before choosing another ID.",
   );
   expect(fetchRequest).toHaveBeenCalledTimes(2);
   expect(fetchRequest.mock.calls[1]?.[1]?.body).toEqual(fetchRequest.mock.calls[0]?.[1]?.body);
   expect(push).not.toHaveBeenCalled();
 });
 
-test("a different invalid code after a lost response gets the usual validation error", async () => {
+test("a different taken device ID after a lost response gets the usual conflict error", async () => {
   vi.spyOn(globalThis, "fetch")
     .mockRejectedValueOnce(new Error("Response lost"))
-    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    .mockResolvedValueOnce(new Response(null, { status: 409 }));
   renderRegistration();
   fireEvent.click(screen.getByRole("button", { name: "Register" }));
   await screen.findByRole("alert");
-  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "another-code" } });
+  fireEvent.change(screen.getByLabelText("Device ID"), { target: { value: "another-watch" } });
   fireEvent.click(screen.getByRole("button", { name: "Register" }));
 
   expect(await screen.findByRole("alert")).toHaveProperty(
     "textContent",
-    "Registration failed. Check your code and try again.",
+    "This device ID is already registered.",
   );
+});
+
+test("a signed-out registration explains that group sign-in is required", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 401 }));
+  const push = renderRegistration();
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+
+  expect(await screen.findByRole("alert")).toHaveProperty(
+    "textContent",
+    "Sign in with GitHub as a group member to register a device.",
+  );
+  expect(push).not.toHaveBeenCalled();
 });

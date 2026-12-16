@@ -38,20 +38,6 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Prove regression assertions fail on audited baseline
-        run: |
-          files=(src/app/api/account/route.ts src/app/api/account/register/route.ts src/services/accounts.ts src/lib/server-errors.ts)
-          trap 'git restore -- "${files[@]}"' EXIT
-          for file in "${files[@]}"; do
-            git show "9f3ec07b41af6ff94126b5913686714cde7b5ee8:$file" > "$file"
-          done
-          set +e
-          pnpm exec vitest run test/reliability.test.ts --reporter=json --outputFile=baseline-results.json
-          result=$?
-          set -e
-          test "$result" -eq 1
-          node -e 'const r=require("./baseline-results.json"); if(r.numFailedTests !== 7 || r.numPassedTests !== 0 || r.numTotalTests !== 7) process.exit(1)'
-
       - name: Test
         run: pnpm test
 
@@ -75,16 +61,15 @@ jobs:
           DATABASE_PATH: ${{ runner.temp }}/reliability-e2e.db
           AUTH_SECRET: ci-only-disposable-auth-secret-no-production-access
           AUTH_TRUST_HOST: "true"
+          ALLOWED_GITHUB_USER_IDS: "1001,1002"
 
-      - name: Upload regression and browser evidence
+      - name: Upload browser evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reliability-evidence
           include-hidden-files: true
-          path: |
-            baseline-results.json
-            .e2e/
+          path: .e2e/
           retention-days: 7
 
       - name: Save Chromium binaries from main

@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { calculateBearing, calculateDistance } from "@/lib/geo";
+import { groupMemberIds } from "@/lib/group";
+import { currentMemberId, memberRequired } from "@/lib/member";
 import { reportServerError } from "@/lib/server-errors";
-import { getAllFriends, getFriendsWithLocations, updateFriendLocation } from "@/services/friends";
+import {
+  getGroupFriends,
+  getGroupFriendsWithLocations,
+  updateOwnedDeviceLocation,
+} from "@/services/friends";
 import { z } from "zod";
 
 const coordinateSchema = z.string().trim().min(1).transform(Number).pipe(z.number());
@@ -13,21 +19,26 @@ const locationSchema = z.object({
 });
 
 export async function GET() {
+  if (!(await currentMemberId())) {
+    return memberRequired();
+  }
+
   try {
-    const friends = await getAllFriends();
+    const friends = await getGroupFriends(groupMemberIds());
 
     return NextResponse.json(friends);
   } catch (error) {
-    reportServerError(
-      "friends_failed",
-      error instanceof Error ? error : new Error("Non-error value thrown"),
-    );
-
-    return NextResponse.json({ error: "database error" }, { status: 500 });
+    return friendsError(error instanceof Error ? error : new Error("Non-error value thrown"));
   }
 }
 
 export async function POST(request: Request) {
+  const ownerId = await currentMemberId();
+
+  if (!ownerId) {
+    return memberRequired();
+  }
+
   const formData = await request.formData().catch(() => null);
 
   const location = locationSchema.safeParse({
@@ -43,35 +54,29 @@ export async function POST(request: Request) {
   const { id, lat, lon } = location.data;
 
   try {
-    await updateFriendLocation(id, lat, lon);
+    // Unknown devices and devices owned by someone else get the same answer.
+    if (!(await updateOwnedDeviceLocation(ownerId, id, lat, lon))) {
+      return NextResponse.json({ error: "device not found" }, { status: 404 });
+    }
 
-    const friends = await getFriendsWithLocations();
-    const otherFriends = friends.filter((friend) => friend.id !== id);
-    const currentLocation = { latitude: lat, longitude: lon };
+    const friends = await getGroupFriendsWithLocations(groupMemberIds());
 
-    const friendsWithBearing = otherFriends.map((friend) => ({
-      ...friend,
-      bearing: calculateBearing(
-        currentLocation.latitude,
-        currentLocation.longitude,
-        friend.latitude,
-        friend.longitude,
-      ),
-      distance: calculateDistance(
-        currentLocation.latitude,
-        currentLocation.longitude,
-        friend.latitude,
-        friend.longitude,
-      ),
-    }));
-
-    return NextResponse.json(friendsWithBearing);
-  } catch (error) {
-    reportServerError(
-      "friends_failed",
-      error instanceof Error ? error : new Error("Non-error value thrown"),
+    return NextResponse.json(
+      friends
+        .filter((friend) => friend.id !== id)
+        .map((friend) => ({
+          ...friend,
+          bearing: calculateBearing(lat, lon, friend.latitude, friend.longitude),
+          distance: calculateDistance(lat, lon, friend.latitude, friend.longitude),
+        })),
     );
-
-    return NextResponse.json({ error: "database error" }, { status: 500 });
+  } catch (error) {
+    return friendsError(error instanceof Error ? error : new Error("Non-error value thrown"));
   }
+}
+
+function friendsError(error: Error) {
+  reportServerError("friends_failed", error);
+
+  return NextResponse.json({ error: "database error" }, { status: 500 });
 }
