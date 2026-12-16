@@ -14,10 +14,25 @@ export async function mockIssuer(
   let issuer = "";
   let nonce = "";
   let sub = "";
+  let userInfoRequests = 0;
   let fault = "";
 
   const server = createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
+
+    if (req.url === "/userinfo") {
+      userInfoRequests++;
+
+      return void res.end(
+        JSON.stringify({
+          sub,
+          id: sub,
+          name: "Fallback",
+          email: sub + "@example.test",
+          email_verified: true,
+        }),
+      );
+    }
 
     if (req.url === "/keys") {
       return void res.end(JSON.stringify({ keys: [{ ...jwk, kid: "test" }] }));
@@ -56,6 +71,7 @@ export async function mockIssuer(
       JSON.stringify({
         issuer: advertisedIssuer,
         authorization_endpoint: issuer + "/authorize",
+        userinfo_endpoint: issuer + "/userinfo",
         token_endpoint: issuer + "/token",
         jwks_uri: issuer + "/keys",
         id_token_signing_alg_values_supported: [algorithm],
@@ -69,6 +85,7 @@ export async function mockIssuer(
 
   return {
     issuer,
+    userInfoRequests: () => userInfoRequests,
     close: () => server.close(),
     async login(
       request: (req: Request) => Promise<Response>,

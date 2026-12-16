@@ -10,6 +10,16 @@ import { headers } from "next/headers";
 import { groupMemberIds, isGroupMember } from "@/lib/group";
 
 const sharedIssuer = "https://auth.aranlucas.workers.dev/api/auth";
+
+const memberClaims = z.object({
+  iss: z.literal(sharedIssuer),
+  sub: z.string().min(1),
+  email: z.string().min(1),
+  email_verified: z.boolean().default(false),
+  name: z.string().nullish(),
+  picture: z.string().nullish(),
+});
+
 const scopes = ["openid", "profile", "email"];
 const providerId = "sidequest";
 
@@ -46,22 +56,30 @@ export async function createAuth(database: DatabaseSync, discoveryBase = sharedI
             pkce: true,
             requireIdTokenVerification: true,
             disableProviderLogout: true,
-            accountSubject: ({ tokens, profile }) => {
-              const sub = z.string().safeParse(profile.sub).data;
-
+            // Better Auth verifies present ID tokens (including signature and nonce)
+            // before this hook. Never fall back to the UserInfo endpoint.
+            getUserInfo: async (tokens) => {
               if (
                 !tokens.idToken ||
-                // Better Auth already checked the signature and nonce against discovery.
-                // Restrict the verified token to our issuer and algorithm as well.
-                decodeJwt(tokens.idToken).iss !== sharedIssuer ||
                 decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
-                !scopes.every((scope) => tokens.scopes?.includes(scope)) ||
-                !isGroupMember(sub)
+                !scopes.every((scope) => tokens.scopes?.includes(scope))
               ) {
-                return "";
+                return null;
               }
 
-              return sub;
+              const { data: claims } = await memberClaims.safeParseAsync(decodeJwt(tokens.idToken));
+
+              if (!claims || !isGroupMember(claims.sub)) {
+                return null;
+              }
+
+              return {
+                sub: claims.sub,
+                email: claims.email,
+                emailVerified: claims.email_verified,
+                name: claims.name ?? claims.sub,
+                image: claims.picture ?? undefined,
+              };
             },
           },
         ],

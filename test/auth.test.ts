@@ -26,23 +26,22 @@ test("only verified shared subjects in the current group get access", async () =
     expect(params.get("scope")?.split(" ").toSorted()).toEqual(["email", "openid", "profile"]);
     expect(cookie).toBeTruthy();
     const headers = new Headers({ cookie: cookie ?? "" });
-    expect(await readMember(local, headers)).toMatchObject({ user: { id: "member-A" } });
+    expect(await readMember(local, headers)).toMatchObject({
+      user: { id: "member-A", name: "Member", email: "member-a@example.test" },
+    });
 
-    for (const error of [
-      "issuer",
-      "audience",
-      "expired",
-      "signature",
-      "scope",
-      "nonce",
-      "absent",
-    ]) {
+    for (const error of ["issuer", "audience", "expired", "signature", "scope", "nonce"]) {
       expect(
         // oxlint-disable-next-line no-await-in-loop -- The mock issuer serves one authorization code at a time.
         (await upstream.login(local.handler, origin, "member-A", error)).cookie,
         error,
       ).toBeUndefined();
     }
+
+    // Even a valid UserInfo response cannot replace a nonce-bound ID token.
+    const missing = await upstream.login(local.handler, origin, "member-B", "absent");
+    expect(missing.cookie).toBeUndefined();
+    expect(upstream.userInfoRequests()).toBe(0);
 
     expect((await upstream.login(local.handler, origin, "outside")).cookie).toBeUndefined();
     vi.stubEnv("ALLOWED_USER_SUBS", "member-B");
