@@ -1,4 +1,4 @@
-import type { Session } from "next-auth";
+import type { Session } from "@/auth";
 import { type Database } from "sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -11,14 +11,14 @@ const memberSession = vi.hoisted((): Session => ({
   expires: "2099-01-01T00:00:00.000Z",
 }));
 
-// oxlint-disable-next-line anti-slop/no-module-mocking -- Auth.js reads sessions from Next.js request scope, which route tests cannot create; test/auth.test.ts covers the real session callbacks.
+// oxlint-disable-next-line anti-slop/no-module-mocking -- Better Auth reads sessions from Next.js request scope, which route tests cannot create; test/auth.test.ts covers the real session callbacks.
 vi.mock("@/auth", () => ({ auth: () => Promise.resolve(memberSession) }));
 
 let database: Database;
 let previousPromise: Promise<Database> | undefined;
 
 beforeEach(async () => {
-  vi.stubEnv("ALLOWED_GITHUB_USER_IDS", "1001");
+  vi.stubEnv("ALLOWED_USER_SUBS", "1001");
   previousPromise = globalThis.dbPromise;
   database = await openDatabase(":memory:");
   globalThis.dbPromise = Promise.resolve(database);

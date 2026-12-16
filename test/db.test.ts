@@ -17,7 +17,7 @@ const connections = new Set<Database>();
 
 beforeEach(async () => {
   directory = await mkdtemp(path.join(tmpdir(), "garmin-db-test-"));
-  filename = path.join(directory, "friends.db");
+  filename = path.join(directory, "synthetic.db");
   previousPromise = globalThis.dbPromise;
   globalThis.dbPromise = undefined;
   vi.stubEnv("DATABASE_PATH", filename);
@@ -68,7 +68,7 @@ test("concurrent callers can query a fresh database without demo data", async ()
 test("reopening an initialized database preserves records", async () => {
   const db = await connect();
   await db.exec(`
-    INSERT INTO users VALUES ('keep', 'KEEP', '1001');
+    INSERT INTO users VALUES ('keep', 'KEEP', NULL, '1001');
     INSERT INTO locations VALUES ('keep', 47, -122);
     INSERT INTO verification_codes (code, user_id, created_at)
     VALUES ('pending', 'new-user', '2026-01-01 12:00:00');
@@ -78,7 +78,7 @@ test("reopening an initialized database preserves records", async () => {
   const reopened = await connect();
 
   expect(await reopened.all("SELECT * FROM users")).toEqual([
-    { id: "keep", short_name: "KEEP", owner_github_id: "1001" },
+    { id: "keep", short_name: "KEEP", owner_github_id: null, owner_sub: "1001" },
   ]);
   expect(await reopened.all("SELECT * FROM locations")).toEqual([
     { user_id: "keep", latitude: 47, longitude: -122 },
@@ -104,7 +104,7 @@ test("adopts the old initializer's schema while preserving pending verification 
   const db = await connect();
 
   expect(await db.all("SELECT * FROM users")).toEqual([
-    { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null },
+    { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null, owner_sub: null },
   ]);
   expect(await db.all("SELECT * FROM locations")).toEqual([
     { user_id: "006-B4314-00", latitude: 47, longitude: -122 },
@@ -159,7 +159,7 @@ test("migration failure rolls back changes, closes the connection, and allows re
 });
 
 test("a database connection can be retried after correcting its path", async () => {
-  vi.stubEnv("DATABASE_PATH", path.join(directory, "missing", "friends.db"));
+  vi.stubEnv("DATABASE_PATH", path.join(directory, "missing", "synthetic.db"));
   await expect(getDb()).rejects.toThrow("SQLITE_CANTOPEN");
 
   vi.stubEnv("DATABASE_PATH", filename);
@@ -173,7 +173,7 @@ test("development demo seeding preserves edits and dependent locations", async (
   const db = await connect();
 
   expect(await db.all("SELECT * FROM users")).toEqual([
-    { id: "006-B4314-00", short_name: "LA", owner_github_id: null },
+    { id: "006-B4314-00", short_name: "LA", owner_github_id: null, owner_sub: null },
   ]);
   await db.exec(`
     UPDATE users SET short_name = 'CUSTOM';
@@ -183,7 +183,7 @@ test("development demo seeding preserves edits and dependent locations", async (
 
   const reopened = await connect();
   expect(await reopened.all("SELECT * FROM users")).toEqual([
-    { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null },
+    { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null, owner_sub: null },
   ]);
   expect(await reopened.all("SELECT * FROM locations")).toEqual([
     { user_id: "006-B4314-00", latitude: 47, longitude: -122 },
@@ -210,7 +210,24 @@ test("registration is atomic across independent connections to the same database
   expect(results.filter((result) => result !== undefined)).toHaveLength(1);
   // The surviving row is one registration's complete name and owner, never a mix of both.
   expect([
-    [{ id: "new-device", short_name: "First", owner_github_id: "1001" }],
-    [{ id: "new-device", short_name: "Second", owner_github_id: "1002" }],
+    [{ id: "new-device", short_name: "First", owner_github_id: null, owner_sub: "1001" }],
+    [{ id: "new-device", short_name: "Second", owner_github_id: null, owner_sub: "1002" }],
   ]).toContainEqual(await second.all("SELECT * FROM users"));
+});
+
+test("mapping previews without writes and applies once without changing assigned owners", async () => {
+  const db = await connect();
+  await db.exec(`INSERT INTO users VALUES ('a','A','123',NULL),('b','B','456',NULL),('c','C','123','existing');
+ CREATE TEMP TABLE owner_map(github_id TEXT PRIMARY KEY, sub TEXT UNIQUE);
+ INSERT INTO owner_map VALUES ('123','member-A');`);
+  const sql = await readFile(new URL("../db/map-owners.sql", import.meta.url), "utf8");
+  await db.exec(sql);
+  expect(await db.get("SELECT owner_sub FROM users WHERE id='a'")).toEqual({ owner_sub: null });
+  const apply = await readFile(new URL("../db/apply-owners.sql", import.meta.url), "utf8");
+  await db.exec(apply + apply);
+  expect(await db.all("SELECT owner_sub FROM users ORDER BY id")).toEqual([
+    { owner_sub: "member-A" },
+    { owner_sub: null },
+    { owner_sub: "existing" },
+  ]);
 });

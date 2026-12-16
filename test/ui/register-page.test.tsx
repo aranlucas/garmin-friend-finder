@@ -107,7 +107,7 @@ test("a signed-out registration explains that group sign-in is required", async 
 
   expect(await screen.findByRole("alert")).toHaveProperty(
     "textContent",
-    "Sign in with GitHub as a group member to register a device.",
+    "Sign in with shared Auth as a group member to register a device.",
   );
   expect(push).not.toHaveBeenCalled();
 });

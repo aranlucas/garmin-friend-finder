@@ -59,9 +59,12 @@ jobs:
         env:
           E2E_TELEMETRY_DISABLED: "1"
           DATABASE_PATH: ${{ runner.temp }}/reliability-e2e.db
-          AUTH_SECRET: ci-only-disposable-auth-secret-no-production-access
-          AUTH_TRUST_HOST: "true"
-          ALLOWED_GITHUB_USER_IDS: "1001,1002"
+          BETTER_AUTH_SECRET: ci-only-disposable-auth-secret-no-production-access
+          BETTER_AUTH_URL: http://127.0.0.1:3000
+          BETTER_AUTH_CLIENT_ID: test
+          BETTER_AUTH_CLIENT_SECRET: fixture
+          E2E_LOCAL_AUTH: "true"
+          ALLOWED_USER_SUBS: "member-A,member-B"
 
       - name: Upload browser evidence
         if: ${{ !cancelled() }}

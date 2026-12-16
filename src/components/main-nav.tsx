@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useSession, signOut } from "next-auth/react";
+import { client } from "@/lib/auth-client";
+import { Login } from "./login";
+import type { Session } from "@/auth";
 import { navigationMenuTriggerStyle } from "./ui/navigation-menu-trigger-style";
 import {
   NavigationMenu,
@@ -18,12 +20,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "./ui/button";
-import { buttonVariants } from "./ui/button-variants";
+
 import { User } from "lucide-react";
 import { useState } from "react";
 
-export function MainNav() {
-  const { data: session, status } = useSession();
+interface NavProps {
+  user?: Session["user"];
+}
+
+export function MainNav({ user }: NavProps) {
   const [signOutFailed, setSignOutFailed] = useState(false);
 
   return (
@@ -47,7 +52,7 @@ export function MainNav() {
       </NavigationMenu>
       <div className="flex items-center gap-2">
         <ModeToggle />
-        {status === "authenticated" ? (
+        {user ? (
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon" />}>
               <User />
@@ -57,16 +62,19 @@ export function MainNav() {
               <DropdownMenuGroup>
                 <DropdownMenuItem className="font-normal">
                   <div className="flex flex-col gap-1">
-                    <p className="text-sm leading-none font-medium">{session.user?.name}</p>
-                    <p className="text-xs leading-none text-muted-foreground">
-                      {session.user?.email}
-                    </p>
+                    <p className="text-sm leading-none font-medium">{user.name}</p>
+                    <p className="text-xs leading-none text-muted-foreground">{user.email}</p>
                   </div>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => {
                     setSignOutFailed(false);
-                    void signOut().catch(() => setSignOutFailed(true));
+                    void client
+                      .signOut()
+                      .then(({ error }) => {
+                        return error ? setSignOutFailed(true) : window.location.assign("/");
+                      })
+                      .catch(() => setSignOutFailed(true));
                   }}
                 >
                   Sign out
@@ -75,13 +83,10 @@ export function MainNav() {
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <Link
-            href="/api/auth/signin"
-            className={buttonVariants({ variant: "ghost", size: "icon" })}
-          >
+          <Login>
             <User />
             <span className="sr-only">Sign in</span>
-          </Link>
+          </Login>
         )}
       </div>
       {signOutFailed && (

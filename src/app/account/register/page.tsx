@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 
 function registrationError(status: number, retriedAfterLostResponse: boolean): string {
   if (status === 401) {
-    return "Sign in with GitHub as a group member to register a device.";
+    return "Sign in with shared Auth as a group member to register a device.";
   }
 
   if (status === 409) {
@@ -68,7 +68,7 @@ export default function RegisterPage() {
           <h1 className="text-4xl font-bold tracking-tight">Register Device</h1>
           <p className="text-muted-foreground">
             Enter the device’s ID and the short name your group will see on the map. The device is
-            linked to your GitHub account, and only you can update its location.
+            linked to your shared Auth account, and only you can update its location.
           </p>
         </header>
 

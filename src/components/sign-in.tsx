@@ -1,3 +1,4 @@
+import { Login } from "./login";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { auth } from "@/auth";
@@ -13,9 +14,5 @@ export default async function SignIn() {
     );
   }
 
-  return (
-    <Link href="/api/auth/signin" className={buttonVariants()}>
-      Sign in with GitHub
-    </Link>
-  );
+  return <Login />;
 }

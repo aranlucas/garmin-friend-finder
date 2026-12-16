@@ -1,4 +1,4 @@
-import type { Session } from "next-auth";
+import type { Session } from "@/auth";
 import { type Database } from "sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -14,10 +14,10 @@ interface SignedInState {
 
 const auth = vi.hoisted((): SignedInState => ({ session: null }));
 
-// oxlint-disable-next-line anti-slop/no-module-mocking -- Auth.js reads sessions from Next.js request scope, which route tests cannot create; test/auth.test.ts covers the real session callbacks.
+// oxlint-disable-next-line anti-slop/no-module-mocking -- Better Auth reads sessions from Next.js request scope, which route tests cannot create; test/auth.test.ts covers the real session callbacks.
 vi.mock("@/auth", () => ({ auth: () => Promise.resolve(auth.session) }));
 
-// GitHub user IDs. The allowlist (the group) holds MEMBER and FRIEND; FORMER_MEMBER was removed
+// Shared subjects. The allowlist (the group) holds MEMBER and FRIEND; FORMER_MEMBER was removed
 // after registering a device.
 const MEMBER = "1001";
 const FRIEND = "1002";
@@ -27,21 +27,19 @@ let database: Database;
 
 let previousPromise: Promise<Database> | undefined;
 
-function signInAs(githubUserId: string | null) {
+function signInAs(subject: string | null) {
   auth.session =
-    githubUserId === null
-      ? null
-      : { user: { id: githubUserId }, expires: "2099-01-01T00:00:00.000Z" };
+    subject === null ? null : { user: { id: subject }, expires: "2099-01-01T00:00:00.000Z" };
 }
 
 beforeEach(async () => {
-  vi.stubEnv("ALLOWED_GITHUB_USER_IDS", `${MEMBER},${FRIEND}`);
+  vi.stubEnv("ALLOWED_USER_SUBS", `${MEMBER},${FRIEND}`);
   signInAs(MEMBER);
   previousPromise = globalThis.dbPromise;
   database = await openDatabase(":memory:");
   globalThis.dbPromise = Promise.resolve(database);
   await database.exec(`
-    INSERT INTO users (id, short_name, owner_github_id) VALUES
+    INSERT INTO users (id, short_name, owner_sub) VALUES
       ('current-user', 'Current', '${MEMBER}'),
       ('other-user', 'Other', '${FRIEND}'),
       ('former-device', 'Former', '${FORMER_MEMBER}'),
@@ -100,8 +98,8 @@ describe("registration boundary", () => {
   test.each([
     ["signed-out callers", null],
     ["former group members", FORMER_MEMBER],
-  ])("%s cannot register devices", async (_caller, githubUserId) => {
-    signInAs(githubUserId);
+  ])("%s cannot register devices", async (_caller, subject) => {
+    signInAs(subject);
     const response = await register(registration("new-device", "Intruder"));
 
     expect(response.status).toBe(401);
@@ -115,9 +113,9 @@ describe("registration boundary", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ id: "new-device", short_name: "Trail friend" });
-    expect(await database.get("SELECT owner_github_id FROM users WHERE id = 'new-device'")).toEqual(
-      { owner_github_id: FRIEND },
-    );
+    expect(await database.get("SELECT owner_sub FROM users WHERE id = 'new-device'")).toEqual({
+      owner_sub: FRIEND,
+    });
   });
 
   test("independent registrations can share the connection concurrently", async () => {
@@ -129,11 +127,11 @@ describe("registration boundary", () => {
     expect(responses.map((response) => response.status)).toEqual([200, 200]);
     expect(
       await database.all(
-        "SELECT id, short_name, owner_github_id FROM users WHERE id IN ('new-device', 'second-device') ORDER BY id",
+        "SELECT id, short_name, owner_sub FROM users WHERE id IN ('new-device', 'second-device') ORDER BY id",
       ),
     ).toEqual([
-      { id: "new-device", short_name: "First", owner_github_id: MEMBER },
-      { id: "second-device", short_name: "Second", owner_github_id: MEMBER },
+      { id: "new-device", short_name: "First", owner_sub: MEMBER },
+      { id: "second-device", short_name: "Second", owner_sub: MEMBER },
     ]);
   });
 
@@ -145,10 +143,8 @@ describe("registration boundary", () => {
     expect(retry.status).toBe(409);
     expect(await retry.json()).toEqual({ error: "Device already registered" });
     expect(
-      await database.all(
-        "SELECT id, short_name, owner_github_id FROM users WHERE id = 'new-device'",
-      ),
-    ).toEqual([{ id: "new-device", short_name: "Trail friend", owner_github_id: MEMBER }]);
+      await database.all("SELECT id, short_name, owner_sub FROM users WHERE id = 'new-device'"),
+    ).toEqual([{ id: "new-device", short_name: "Trail friend", owner_sub: MEMBER }]);
   });
 
   test("a device ID can only be won by one of two concurrent registrations", async () => {
@@ -163,14 +159,12 @@ describe("registration boundary", () => {
     ).toEqual([200, 409]);
     const winner = responses.findIndex((response) => response.status === 200);
     expect(
-      await database.all(
-        "SELECT id, short_name, owner_github_id FROM users WHERE id = 'contested'",
-      ),
+      await database.all("SELECT id, short_name, owner_sub FROM users WHERE id = 'contested'"),
     ).toEqual([
       {
         id: "contested",
         short_name: ["Mine", "Theirs"][winner],
-        owner_github_id: [MEMBER, FRIEND][winner],
+        owner_sub: [MEMBER, FRIEND][winner],
       },
     ]);
   });
@@ -188,11 +182,11 @@ describe("registration boundary", () => {
 
     expect(
       await database.all(
-        "SELECT id, short_name, owner_github_id FROM users WHERE id IN ('current-user', 'legacy-device') ORDER BY id",
+        "SELECT id, short_name, owner_sub FROM users WHERE id IN ('current-user', 'legacy-device') ORDER BY id",
       ),
     ).toEqual([
-      { id: "current-user", short_name: "Current", owner_github_id: MEMBER },
-      { id: "legacy-device", short_name: "Legacy", owner_github_id: null },
+      { id: "current-user", short_name: "Current", owner_sub: MEMBER },
+      { id: "legacy-device", short_name: "Legacy", owner_sub: null },
     ]);
   });
 
@@ -302,8 +296,8 @@ describe("friend location boundary", () => {
   test.each([
     ["signed-out callers", null, "current-user"],
     ["former group members", FORMER_MEMBER, "former-device"],
-  ])("%s cannot read or write locations", async (_caller, githubUserId, ownDevice) => {
-    signInAs(githubUserId);
+  ])("%s cannot read or write locations", async (_caller, subject, ownDevice) => {
+    signInAs(subject);
     const before = await allLocations();
 
     const listing = await getFriends();
@@ -377,7 +371,7 @@ describe("friend location boundary", () => {
   test("returns zero for coincident friends and a finite distance for antipodal friends", async () => {
     await database.exec(`
       UPDATE locations SET latitude = 58, longitude = 180 WHERE user_id = 'other-user';
-      INSERT INTO users (id, short_name, owner_github_id) VALUES ('nearby', 'Nearby', '${FRIEND}');
+      INSERT INTO users (id, short_name, owner_sub) VALUES ('nearby', 'Nearby', '${FRIEND}');
       INSERT INTO locations VALUES ('nearby', -58, 0);
     `);
 

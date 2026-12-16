@@ -10,8 +10,8 @@ export default function Home() {
         </h1>
         <div className="flex flex-col items-start gap-5">
           <p className="max-w-lg text-lg leading-relaxed text-pretty text-muted-foreground">
-            See where your group last shared a location. Sign in with GitHub to open the map and
-            check each friend’s saved coordinates.
+            See where your group last shared a location. Sign in with shared Auth to open the map
+            and check each friend’s saved coordinates.
           </p>
           <SignIn />
         </div>

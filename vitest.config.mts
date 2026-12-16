@@ -5,8 +5,6 @@ export default defineConfig({
   plugins: [react()],
   resolve: { tsconfigPaths: true },
   test: {
-    // next-auth imports "next/server" without an extension, which Node's ESM resolver rejects.
-    server: { deps: { inline: ["next-auth"] } },
     projects: [
       {
         extends: true,
