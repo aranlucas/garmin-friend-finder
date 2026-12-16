@@ -3,9 +3,13 @@ import { once } from "node:events";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { z } from "zod";
 
-export async function mockIssuer(port = 0) {
-  const keys = await generateKeyPair("RS256");
-  const other = await generateKeyPair("RS256");
+export async function mockIssuer(
+  port = 0,
+  advertisedIssuer = "https://auth.aranlucas.workers.dev/api/auth",
+  algorithm = "RS256",
+) {
+  const keys = await generateKeyPair(algorithm);
+  const other = await generateKeyPair(algorithm);
   const jwk = await exportJWK(keys.publicKey);
   let issuer = "";
   let nonce = "";
@@ -26,8 +30,8 @@ export async function mockIssuer(port = 0) {
         email: sub + "@example.test",
         email_verified: true,
       })
-        .setProtectedHeader({ alg: "RS256", kid: "test" })
-        .setIssuer(fault === "issuer" ? "https://invalid.example" : issuer)
+        .setProtectedHeader({ alg: algorithm, kid: "test" })
+        .setIssuer(fault === "issuer" ? "https://invalid.example" : advertisedIssuer)
         .setAudience(fault === "audience" ? "wrong" : "test")
         .setSubject(sub)
         .setIssuedAt()
@@ -50,11 +54,11 @@ export async function mockIssuer(port = 0) {
 
     res.end(
       JSON.stringify({
-        issuer,
+        issuer: advertisedIssuer,
         authorization_endpoint: issuer + "/authorize",
         token_endpoint: issuer + "/token",
         jwks_uri: issuer + "/keys",
-        id_token_signing_alg_values_supported: ["RS256"],
+        id_token_signing_alg_values_supported: [algorithm],
       }),
     );
   });
@@ -76,7 +80,7 @@ export async function mockIssuer(port = 0) {
         new Request(origin + "/api/auth/sign-in/social", {
           method: "POST",
           headers: { "content-type": "application/json", origin },
-          body: JSON.stringify({ provider: "aran-auth", callbackURL: origin + "/dashboard" }),
+          body: JSON.stringify({ provider: "sidequest", callbackURL: origin + "/dashboard" }),
         }),
       );
 
@@ -89,7 +93,7 @@ export async function mockIssuer(port = 0) {
       const redirect = callback.href;
       callback.searchParams.set("state", z.string().parse(params.get("state")));
       callback.searchParams.set("code", "code");
-      callback.searchParams.set("iss", issuer);
+      callback.searchParams.set("iss", advertisedIssuer);
 
       const response = await request(
         new Request(callback, {

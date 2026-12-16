@@ -15,7 +15,7 @@ export function Login({ children }: LoginProps) {
     setFailed(false);
 
     const result = await client.signIn.social({
-      provider: "aran-auth",
+      provider: "sidequest",
       callbackURL: "/dashboard",
     });
 

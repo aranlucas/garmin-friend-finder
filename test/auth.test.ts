@@ -21,7 +21,7 @@ test("only verified shared subjects in the current group get access", async () =
     const local = await createAuth(db, upstream.issuer);
     expect(await readMember(local, new Headers())).toBeNull();
     const { cookie, params, redirect } = await upstream.login(local.handler, origin, "member-A");
-    expect(redirect).toBe(origin + "/api/auth/callback/aran-auth");
+    expect(redirect).toBe(origin + "/api/auth/callback/sidequest");
     expect(params.get("code_challenge_method")).toBe("S256");
     expect(params.get("scope")?.split(" ").toSorted()).toEqual(["email", "openid", "profile"]);
     expect(cookie).toBeTruthy();
@@ -47,6 +47,29 @@ test("only verified shared subjects in the current group get access", async () =
     expect((await upstream.login(local.handler, origin, "outside")).cookie).toBeUndefined();
     vi.stubEnv("ALLOWED_USER_SUBS", "member-B");
     expect(await readMember(local, headers)).toBeNull();
+  } finally {
+    upstream.close();
+    db.close();
+  }
+});
+
+test.each([
+  ["https://other.example/api/auth", "RS256"],
+  ["https://auth.aranlucas.workers.dev/api/auth", "RS384"],
+])("rejects matching discovery and token for %s with %s", async (issuer, algorithm) => {
+  const upstream = await mockIssuer(0, issuer, algorithm);
+  const db = new DatabaseSync(":memory:");
+  const origin = "http://localhost:3000";
+
+  try {
+    vi.stubEnv("BETTER_AUTH_URL", origin);
+    vi.stubEnv("BETTER_AUTH_CLIENT_ID", "test");
+    vi.stubEnv("BETTER_AUTH_CLIENT_SECRET", "test-secret");
+    vi.stubEnv("BETTER_AUTH_SECRET", crypto.randomUUID());
+    vi.stubEnv("ALLOWED_USER_SUBS", "member-A");
+    const local = await createAuth(db, upstream.issuer);
+    const result = await upstream.login(local.handler, origin, "member-A");
+    expect(result.cookie).toBeUndefined();
   } finally {
     upstream.close();
     db.close();

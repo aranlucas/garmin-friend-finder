@@ -221,9 +221,10 @@ test("mapping previews without writes and applies once without changing assigned
  CREATE TEMP TABLE owner_map(github_id TEXT PRIMARY KEY, sub TEXT UNIQUE);
  INSERT INTO owner_map VALUES ('123','member-A');`);
   const sql = await readFile(new URL("../db/map-owners.sql", import.meta.url), "utf8");
-  await db.exec("BEGIN;" + sql + "ROLLBACK;");
+  await db.exec(sql);
   expect(await db.get("SELECT owner_sub FROM users WHERE id='a'")).toEqual({ owner_sub: null });
-  await db.exec(sql + sql);
+  const apply = await readFile(new URL("../db/apply-owners.sql", import.meta.url), "utf8");
+  await db.exec(apply + apply);
   expect(await db.all("SELECT owner_sub FROM users ORDER BY id")).toEqual([
     { owner_sub: "member-A" },
     { owner_sub: null },

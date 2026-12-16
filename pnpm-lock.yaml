@@ -200,6 +200,9 @@ importers:
       cn:
         specifier: ^0.5.2
         version: 0.5.2
+      jose:
+        specifier: ^6.3.1
+        version: 6.3.1
       leaflet:
         specifier: ^1.9.4
         version: 1.9.4
@@ -270,9 +273,6 @@ importers:
       husky:
         specifier: ^9.1.7
         version: 9.1.7
-      jose:
-        specifier: ^6.3.1
-        version: 6.3.1
       jsdom:
         specifier: ^31.0.1
         version: 31.0.1(@noble/hashes@2.5.0)

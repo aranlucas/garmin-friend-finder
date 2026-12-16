@@ -1,3 +1,4 @@
+import { decodeJwt, decodeProtectedHeader } from "jose";
 import { z } from "zod";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -8,8 +9,9 @@ import { genericOAuth } from "better-auth/plugins";
 import { headers } from "next/headers";
 import { groupMemberIds, isGroupMember } from "@/lib/group";
 
+const sharedIssuer = "https://auth.aranlucas.workers.dev/api/auth";
 const scopes = ["openid", "profile", "email"];
-const providerId = "aran-auth";
+const providerId = "sidequest";
 
 function required(key: string) {
   const value = process.env[key]?.trim();
@@ -21,10 +23,7 @@ function required(key: string) {
   return value;
 }
 
-export async function createAuth(
-  database: DatabaseSync,
-  issuer = "https://auth.aranlucas.workers.dev/api/auth",
-) {
+export async function createAuth(database: DatabaseSync, discoveryBase = sharedIssuer) {
   if (!groupMemberIds().length) {
     throw new Error("Missing ALLOWED_USER_SUBS");
   }
@@ -39,7 +38,7 @@ export async function createAuth(
         config: [
           {
             providerId,
-            discoveryUrl: issuer + "/.well-known/openid-configuration",
+            discoveryUrl: discoveryBase + "/.well-known/openid-configuration",
             clientId: required("BETTER_AUTH_CLIENT_ID"),
             clientSecret: required("BETTER_AUTH_CLIENT_SECRET"),
             tokenEndpointAuth: { method: "client_secret_post" },
@@ -52,6 +51,10 @@ export async function createAuth(
 
               if (
                 !tokens.idToken ||
+                // Better Auth already checked the signature and nonce against discovery.
+                // Restrict the verified token to our issuer and algorithm as well.
+                decodeJwt(tokens.idToken).iss !== sharedIssuer ||
+                decodeProtectedHeader(tokens.idToken).alg !== "RS256" ||
                 !scopes.every((scope) => tokens.scopes?.includes(scope)) ||
                 !isGroupMember(sub)
               ) {

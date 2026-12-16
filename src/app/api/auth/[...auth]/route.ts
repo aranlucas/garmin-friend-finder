@@ -12,7 +12,7 @@ async function handle(request: Request) {
   if (
     ![
       "/api/auth/error",
-      "/api/auth/callback/aran-auth",
+      "/api/auth/callback/sidequest",
       "/api/auth/sign-in/social",
       "/api/auth/sign-out",
     ].includes(path)

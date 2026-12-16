@@ -27,9 +27,9 @@ and give it privately to that friend. Verify each account's user ID (`sub`).
 Use **Create client** on [Auth's operator page](https://auth.aranlucas.workers.dev/account/operator)
 after a recent sign-in with MFA. Register Friend Finder as a confidential web client
 with authorization code, PKCE, client_secret_post and scopes `openid profile email`.
-The development callback is `https://garmin-friend-finder.localhost/api/auth/callback/aran-auth`.
+The development callback is `https://garmin-friend-finder.localhost/api/auth/callback/sidequest`.
 Register a separate client per deployment with the exact public origin followed by
-`/api/auth/callback/aran-auth`. Sign-out is local. Leave post-logout URLs empty.
+`/api/auth/callback/sidequest`. Sign-out is local. Leave post-logout URLs empty.
 
 Set these in .env.local or the deployment's server environment. Generate a fresh
 secret per environment with `openssl rand -hex 32`.
@@ -78,14 +78,13 @@ CREATE TEMP TABLE owner_map (
   sub TEXT UNIQUE NOT NULL CHECK(length(trim(sub))>0)
 );
 INSERT INTO owner_map VALUES ('123', 'first-sub'), ('456', 'second-sub');
-BEGIN IMMEDIATE;
 .read db/map-owners.sql
-ROLLBACK;
 ```
 
-Review the dry-run counts of mapped and remaining legacy devices. Only after
-confirming the mapping, repeat the transaction in the same session with
-`COMMIT;` in place of `ROLLBACK;`. Reruns skip assigned devices. Legacy IDs
+The preview rolls back automatically. Review the mapped and remaining device
+counts. Resolve conflicting assignments and unknown GitHub IDs, then rerun the
+preview. Only after verifying the results, run `.read db/apply-owners.sql` in
+the same session to commit. Reruns skip assigned devices. Legacy IDs
 are retained for reconciliation. Unmapped devices stay hidden and read-only.
 
 ## Checks
