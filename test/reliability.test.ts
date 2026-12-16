@@ -1,26 +1,24 @@
-import * as crypto from "node:crypto";
+import type { Session } from "next-auth";
 import { type Database } from "sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { GET, POST } from "@/app/api/account/route";
+import { GET } from "@/app/api/account/route";
 import { POST as register } from "@/app/api/account/register/route";
 import { openDatabase } from "@/lib/db";
-import { issueVerificationCode } from "@/services/accounts";
 
-// Wrap only the randomness boundary; keep SQLite and the account protocol real.
-// Native ESM exports cannot be redefined with spyOn.
-// oxlint-disable-next-line anti-slop/no-module-mocking -- Force rare collisions at the native RNG boundary without changing the public service API.
-vi.mock("node:crypto", async (importOriginal) => {
-  const original = await importOriginal<typeof crypto>();
+const memberSession = vi.hoisted((): Session => ({
+  user: { id: "1001" },
+  expires: "2099-01-01T00:00:00.000Z",
+}));
 
-  return { ...original, randomInt: vi.fn(original.randomInt) };
-});
+// oxlint-disable-next-line anti-slop/no-module-mocking -- Auth.js reads sessions from Next.js request scope, which route tests cannot create; test/auth.test.ts covers the real session callbacks.
+vi.mock("@/auth", () => ({ auth: () => Promise.resolve(memberSession) }));
 
 let database: Database;
 let previousPromise: Promise<Database> | undefined;
 
 beforeEach(async () => {
-  vi.mocked(crypto.randomInt).mockReset();
+  vi.stubEnv("ALLOWED_GITHUB_USER_IDS", "1001");
   previousPromise = globalThis.dbPromise;
   database = await openDatabase(":memory:");
   globalThis.dbPromise = Promise.resolve(database);
@@ -29,123 +27,52 @@ beforeEach(async () => {
 afterEach(async () => {
   globalThis.dbPromise = previousPromise;
   await database.close();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
-// Expected results follow the account protocol: malformed input cannot allocate codes,
-// registration must leave a usable account, and collisions cannot replace another device's code.
-test("missing, blank, file and malformed account IDs return 400 without allocating codes", async () => {
-  const file = new FormData();
-  file.set("id", new File(["private"], "id.txt"));
+function registration(shortName: string): Request {
+  return new Request("http://localhost/api/account/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "device", shortName }),
+  });
+}
 
-  for (const body of [new FormData(), new URLSearchParams({ id: "   " }), file, "invalid"]) {
-    // Each response is checked before the next request uses the shared fixture.
-    // oxlint-disable-next-line eslint/no-await-in-loop
-    const response = await POST(
-      new Request("http://localhost/api/account", { method: "POST", body }),
-    );
-
-    expect(response.status).toBe(400);
-  }
-
+// Expected results follow the account protocol: malformed input cannot create devices, and
+// registration must leave a usable account.
+test("missing and blank status IDs return 400", async () => {
   expect((await GET(new NextRequest("http://localhost/api/account"))).status).toBe(400);
-  expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
+  expect((await GET(new NextRequest("http://localhost/api/account?id=%20%20"))).status).toBe(400);
 });
 
-test("blank names cannot consume registration codes", async () => {
-  await database.run("INSERT INTO verification_codes (code, user_id) VALUES ('123456', 'device')");
-
+test("blank names cannot register a device or block a later valid registration", async () => {
   for (const shortName of ["", "   "]) {
     // Each response is checked before the next request uses the shared fixture.
     // oxlint-disable-next-line eslint/no-await-in-loop
-    const response = await register(
-      new Request("http://localhost/api/account/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: "123456", shortName }),
-      }),
-    );
+    const response = await register(registration(shortName));
 
     expect(response.status).toBe(400);
   }
 
   expect(await database.all("SELECT id FROM users")).toEqual([]);
-  expect(await database.get("SELECT code FROM verification_codes")).toEqual({ code: "123456" });
+  expect((await register(registration("Trail friend"))).status).toBe(200);
 });
 
 test("legacy accounts with empty names still report registered", async () => {
-  await database.run("INSERT INTO users VALUES ('legacy', '')");
+  await database.run("INSERT INTO users (id, short_name) VALUES ('legacy', '')");
   expect((await GET(new NextRequest("http://localhost/api/account?id=legacy"))).status).toBe(200);
 });
 
 test("account storage failures return generic errors and sanitized diagnostics", async () => {
-  await database.exec("DROP TABLE verification_codes");
+  await database.exec("DROP TABLE users");
   const diagnostic = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 
-  const response = await POST(
-    new Request("http://localhost/api/account", {
-      method: "POST",
-      body: new URLSearchParams({ id: "private-device" }),
-    }),
-  );
+  const response = await GET(new NextRequest("http://localhost/api/account?id=private-device"));
 
   expect(response.status).toBe(500);
   expect(await response.json()).toEqual({ error: "database error" });
   expect(diagnostic).toHaveBeenCalledWith(
     `${JSON.stringify({ level: "error", event: "account_failed", error: "Error" })}\n`,
   );
-});
-
-test("code collisions retry without consuming or replacing existing codes", async () => {
-  await database.run("INSERT INTO verification_codes (code, user_id) VALUES ('123456', 'first')");
-  vi.spyOn(Math, "random").mockReturnValue((123456 - 100000) / 900000);
-  vi.mocked(crypto.randomInt)
-    .mockImplementationOnce(() => 123456)
-    .mockImplementationOnce(() => 654321);
-  expect(await issueVerificationCode(database, "second")).toBe("654321");
-  expect(await database.all("SELECT code, user_id FROM verification_codes ORDER BY code")).toEqual([
-    { code: "123456", user_id: "first" },
-    { code: "654321", user_id: "second" },
-  ]);
-});
-
-test("persistent code collisions terminate without altering pending codes", async () => {
-  await database.run("INSERT INTO verification_codes (code, user_id) VALUES ('123456', 'first')");
-  vi.mocked(crypto.randomInt).mockImplementation(() => 123456);
-  await expect(issueVerificationCode(database, "second")).rejects.toThrow(
-    "Verification code allocation exhausted",
-  );
-  expect(await database.all("SELECT code, user_id FROM verification_codes")).toEqual([
-    { code: "123456", user_id: "first" },
-  ]);
-});
-
-test("registration racing issuance cannot leave a stale new code", async () => {
-  await database.run("INSERT INTO verification_codes (code, user_id) VALUES ('123456', 'racing')");
-  const lookup = Promise.withResolvers<void>();
-  const resume = Promise.withResolvers<void>();
-  const get = database.get.bind(database);
-  let paused = false;
-  vi.spyOn(database, "get").mockImplementation(async (...args) => {
-    const result = await get<unknown>(...args);
-
-    if (!paused) {
-      paused = true;
-      lookup.resolve();
-      await resume.promise;
-    }
-
-    return result;
-  });
-  const issuance = issueVerificationCode(database, "racing");
-
-  try {
-    await lookup.promise;
-    await database.run("INSERT INTO users VALUES ('racing', 'Racer')");
-  } finally {
-    resume.resolve();
-  }
-
-  expect(await issuance).toBeUndefined();
-  expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
 });

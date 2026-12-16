@@ -5,14 +5,28 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+function registrationError(status: number, retriedAfterLostResponse: boolean): string {
+  if (status === 401) {
+    return "Sign in with GitHub as a group member to register a device.";
+  }
+
+  if (status === 409) {
+    return retriedAfterLostResponse
+      ? "This device is already registered. Your earlier attempt may have succeeded. Check the dashboard before choosing another ID."
+      : "This device ID is already registered.";
+  }
+
+  return "Registration failed. Check the device ID and try again.";
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const [errorMessage, setErrorMessage] = useState("");
-  const [unconfirmedCode, setUnconfirmedCode] = useState<string | null>(null);
+  const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
-    code: "",
+    id: "",
     shortName: "",
   });
 
@@ -32,12 +46,8 @@ export default function RegisterPage() {
 
       if (response.ok) {
         router.push("/");
-      } else if (response.status === 404 && formData.code === unconfirmedCode) {
-        setErrorMessage(
-          "This code is invalid or already used. Your earlier attempt may have succeeded. Check your device before requesting a new code.",
-        );
       } else {
-        setErrorMessage("Registration failed. Check your code and try again.");
+        setErrorMessage(registrationError(response.status, formData.id === unconfirmedId));
       }
     } finally {
       setIsSubmitting(false);
@@ -46,7 +56,7 @@ export default function RegisterPage() {
 
   const onSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     void handleSubmit(event).catch(() => {
-      setUnconfirmedCode(formData.code);
+      setUnconfirmedId(formData.id);
       setErrorMessage("We couldn’t confirm registration. Check your connection and try again.");
     });
   };
@@ -57,24 +67,24 @@ export default function RegisterPage() {
         <header className="flex flex-col gap-2 border-be pbe-6">
           <h1 className="text-4xl font-bold tracking-tight">Register Device</h1>
           <p className="text-muted-foreground">
-            Enter the six-digit registration code and the short name friends will see on the map.
+            Enter the device’s ID and the short name your group will see on the map. The device is
+            linked to your GitHub account, and only you can update its location.
           </p>
         </header>
 
         <div>
-          <label htmlFor="code" className="mbe-2 block text-sm font-medium">
-            Code
+          <label htmlFor="deviceId" className="mbe-2 block text-sm font-medium">
+            Device ID
           </label>
           <Input
-            id="code"
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
+            id="deviceId"
+            name="id"
+            autoComplete="off"
             spellCheck={false}
-            className="h-11 tabular-nums"
+            className="h-11"
             type="text"
-            value={formData.code}
-            onChange={(e) => setFormData((prev) => ({ ...prev, code: e.target.value }))}
+            value={formData.id}
+            onChange={(e) => setFormData((prev) => ({ ...prev, id: e.target.value }))}
             required
           />
         </div>

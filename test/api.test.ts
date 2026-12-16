@@ -1,30 +1,59 @@
+import type { Session } from "next-auth";
 import { type Database } from "sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { NextRequest } from "next/server";
-import { GET as accountStatus, POST as createVerificationCode } from "@/app/api/account/route";
+import { GET as accountStatus } from "@/app/api/account/route";
 import { POST as register } from "@/app/api/account/register/route";
 import { GET as getFriends, POST as updateLocation } from "@/app/api/friends/route";
 import { openDatabase } from "@/lib/db";
+
+interface SignedInState {
+  session: Session | null;
+}
+
+const auth = vi.hoisted((): SignedInState => ({ session: null }));
+
+// oxlint-disable-next-line anti-slop/no-module-mocking -- Auth.js reads sessions from Next.js request scope, which route tests cannot create; test/auth.test.ts covers the real session callbacks.
+vi.mock("@/auth", () => ({ auth: () => Promise.resolve(auth.session) }));
+
+// GitHub user IDs. The allowlist (the group) holds MEMBER and FRIEND; FORMER_MEMBER was removed
+// after registering a device.
+const MEMBER = "1001";
+const FRIEND = "1002";
+const FORMER_MEMBER = "2001";
 
 let database: Database;
 
 let previousPromise: Promise<Database> | undefined;
 
+function signInAs(githubUserId: string | null) {
+  auth.session =
+    githubUserId === null
+      ? null
+      : { user: { id: githubUserId }, expires: "2099-01-01T00:00:00.000Z" };
+}
+
 beforeEach(async () => {
+  vi.stubEnv("ALLOWED_GITHUB_USER_IDS", `${MEMBER},${FRIEND}`);
+  signInAs(MEMBER);
   previousPromise = globalThis.dbPromise;
   database = await openDatabase(":memory:");
   globalThis.dbPromise = Promise.resolve(database);
   await database.exec(`
-    INSERT INTO verification_codes (code, user_id) VALUES ('valid-code', 'new-user');
-    INSERT INTO users VALUES ('current-user', 'Current'), ('other-user', 'Other');
-    INSERT INTO locations VALUES ('other-user', 0, 1);
+    INSERT INTO users (id, short_name, owner_github_id) VALUES
+      ('current-user', 'Current', '${MEMBER}'),
+      ('other-user', 'Other', '${FRIEND}'),
+      ('former-device', 'Former', '${FORMER_MEMBER}'),
+      ('legacy-device', 'Legacy', NULL);
+    INSERT INTO locations VALUES ('other-user', 0, 1), ('former-device', 2, 3), ('legacy-device', 4, 5);
   `);
 });
 
 afterEach(async () => {
   globalThis.dbPromise = previousPromise;
   await database.close();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -36,6 +65,10 @@ function registrationRequest(body: string): Request {
   });
 }
 
+function registration(id: string, shortName: string): Request {
+  return registrationRequest(JSON.stringify({ id, shortName }));
+}
+
 function locationRequest(id: string, lat: string, lon: string): Request {
   return new Request("http://localhost/api/friends", {
     method: "POST",
@@ -43,79 +76,127 @@ function locationRequest(id: string, lat: string, lon: string): Request {
   });
 }
 
+function allLocations() {
+  return database.all("SELECT * FROM locations ORDER BY user_id");
+}
+
 describe("registration boundary", () => {
   test.each([
     "null",
-    '{"code":"valid-code"}',
+    '{"id":"new-device"}',
     '{"shortName":"Name"}',
-    '{"code":123,"shortName":"Name"}',
-    '{"code":"valid-code","shortName":null}',
+    '{"id":123,"shortName":"Name"}',
+    '{"id":"new-device","shortName":null}',
+    '{"id":"   ","shortName":"Name"}',
     "{invalid json",
-  ])("rejects invalid JSON input %s without consuming the code", async (body) => {
+  ])("rejects invalid JSON input %s without registering a device", async (body) => {
     const response = await register(registrationRequest(body));
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "Invalid registration data" });
-    expect(await database.get("SELECT code FROM verification_codes")).toEqual({
-      code: "valid-code",
-    });
+    expect(await database.get("SELECT id FROM users WHERE id = 'new-device'")).toBeUndefined();
+  });
+
+  test.each([
+    ["signed-out callers", null],
+    ["former group members", FORMER_MEMBER],
+  ])("%s cannot register devices", async (_caller, githubUserId) => {
+    signInAs(githubUserId);
+    const response = await register(registration("new-device", "Intruder"));
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "unauthorized" });
+    expect(await database.get("SELECT id FROM users WHERE id = 'new-device'")).toBeUndefined();
+  });
+
+  test("registration links the new device to the signed-in member", async () => {
+    signInAs(FRIEND);
+    const response = await register(registration("new-device", "Trail friend"));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: "new-device", short_name: "Trail friend" });
+    expect(await database.get("SELECT owner_github_id FROM users WHERE id = 'new-device'")).toEqual(
+      { owner_github_id: FRIEND },
+    );
   });
 
   test("independent registrations can share the connection concurrently", async () => {
-    await database.run(
-      "INSERT INTO verification_codes (code, user_id) VALUES ('second-code', 'second-user')",
-    );
-
     const responses = await Promise.all([
-      register(registrationRequest(JSON.stringify({ code: "valid-code", shortName: "First" }))),
-      register(registrationRequest(JSON.stringify({ code: "second-code", shortName: "Second" }))),
+      register(registration("new-device", "First")),
+      register(registration("second-device", "Second")),
     ]);
 
     expect(responses.map((response) => response.status)).toEqual([200, 200]);
-    expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
     expect(
       await database.all(
-        "SELECT id, short_name FROM users WHERE id IN ('new-user', 'second-user') ORDER BY id",
+        "SELECT id, short_name, owner_github_id FROM users WHERE id IN ('new-device', 'second-device') ORDER BY id",
       ),
     ).toEqual([
-      { id: "new-user", short_name: "First" },
-      { id: "second-user", short_name: "Second" },
+      { id: "new-device", short_name: "First", owner_github_id: MEMBER },
+      { id: "second-device", short_name: "Second", owner_github_id: MEMBER },
     ]);
   });
 
-  test("retrying after a lost registration response leaves exactly one account", async () => {
-    const body = JSON.stringify({ code: "valid-code", shortName: "Trail friend" });
-    const first = await register(registrationRequest(body));
+  test("retrying after a lost registration response leaves exactly one device", async () => {
+    const first = await register(registration("new-device", "Trail friend"));
     expect(first.status).toBe(200);
 
-    const retry = await register(registrationRequest(body));
-    expect(retry.status).toBe(404);
-    expect(await database.all("SELECT id, short_name FROM users ORDER BY id")).toEqual([
-      { id: "current-user", short_name: "Current" },
-      { id: "new-user", short_name: "Trail friend" },
-      { id: "other-user", short_name: "Other" },
-    ]);
-    expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
+    const retry = await register(registration("new-device", "Trail friend"));
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).toEqual({ error: "Device already registered" });
+    expect(
+      await database.all(
+        "SELECT id, short_name, owner_github_id FROM users WHERE id = 'new-device'",
+      ),
+    ).toEqual([{ id: "new-device", short_name: "Trail friend", owner_github_id: MEMBER }]);
   });
 
-  test("a code can only win one concurrent registration", async () => {
-    const responses = await Promise.all([
-      register(registrationRequest(JSON.stringify({ code: "valid-code", shortName: "First" }))),
-      register(registrationRequest(JSON.stringify({ code: "valid-code", shortName: "Second" }))),
-    ]);
+  test("a device ID can only be won by one of two concurrent registrations", async () => {
+    signInAs(MEMBER);
+    const mine = register(registration("contested", "Mine"));
+    signInAs(FRIEND);
+    const theirs = register(registration("contested", "Theirs"));
+    const responses = await Promise.all([mine, theirs]);
 
     expect(
       responses.map((response) => response.status).toSorted((left, right) => left - right),
-    ).toEqual([200, 404]);
-    expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
-    const winner = responses.find((response) => response.status === 200);
-    expect(winner).toBeDefined();
-    expect(await database.get("SELECT id, short_name FROM users WHERE id = 'new-user'")).toEqual(
-      await winner?.json(),
-    );
+    ).toEqual([200, 409]);
+    const winner = responses.findIndex((response) => response.status === 200);
+    expect(
+      await database.all(
+        "SELECT id, short_name, owner_github_id FROM users WHERE id = 'contested'",
+      ),
+    ).toEqual([
+      {
+        id: "contested",
+        short_name: ["Mine", "Theirs"][winner],
+        owner_github_id: [MEMBER, FRIEND][winner],
+      },
+    ]);
   });
 
-  test("an invalid registration cannot roll back another request's successful location update", async () => {
+  test("registration cannot take over another member's device or an unowned legacy device", async () => {
+    signInAs(FRIEND);
+
+    for (const id of ["current-user", "legacy-device"]) {
+      // Each response is checked before the next request uses the shared fixture.
+      // oxlint-disable-next-line eslint/no-await-in-loop
+      const response = await register(registration(id, "Takeover"));
+
+      expect(response.status).toBe(409);
+    }
+
+    expect(
+      await database.all(
+        "SELECT id, short_name, owner_github_id FROM users WHERE id IN ('current-user', 'legacy-device') ORDER BY id",
+      ),
+    ).toEqual([
+      { id: "current-user", short_name: "Current", owner_github_id: MEMBER },
+      { id: "legacy-device", short_name: "Legacy", owner_github_id: null },
+    ]);
+  });
+
+  test("a rejected registration cannot roll back another request's successful location update", async () => {
     const reachedLookup = Promise.withResolvers<void>();
     const continueRegistration = Promise.withResolvers<void>();
     const get = database.get.bind(database);
@@ -133,9 +214,7 @@ describe("registration boundary", () => {
       return result;
     });
 
-    const response = register(
-      registrationRequest(JSON.stringify({ code: "missing-code", shortName: "Missing" })),
-    );
+    const response = register(registration("other-user", "Duplicate"));
 
     try {
       await reachedLookup.promise;
@@ -145,7 +224,7 @@ describe("registration boundary", () => {
       await response;
     }
 
-    expect((await response).status).toBe(404);
+    expect((await response).status).toBe(409);
     expect(await database.get("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual({
       user_id: "current-user",
       latitude: 12,
@@ -153,67 +232,28 @@ describe("registration boundary", () => {
     });
   });
 
-  test("registering a user invalidates every pending code for that user", async () => {
-    await database.run(
-      "INSERT INTO verification_codes (code, user_id) VALUES ('second-code', 'new-user')",
-    );
-
-    const first = await register(
-      registrationRequest(JSON.stringify({ code: "valid-code", shortName: "First" })),
-    );
-
-    const second = await register(
-      registrationRequest(JSON.stringify({ code: "second-code", shortName: "Second" })),
-    );
-
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ id: "new-user", short_name: "First" });
-    expect(second.status).toBe(404);
-    expect(await second.json()).toEqual({ error: "Invalid verification code" });
-    expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
-    expect(await database.get("SELECT short_name FROM users WHERE id = 'new-user'")).toEqual({
-      short_name: "First",
-    });
-  });
-
-  test("a code-consumption failure rolls back the inserted user and allows retry", async () => {
+  test("a storage failure during registration rolls back the device and allows retry", async () => {
+    // Migration 003's trigger deletes legacy codes for a new device in the same statement.
     await database.exec(`
+      INSERT INTO verification_codes (code, user_id) VALUES ('legacy-code', 'new-device');
       CREATE TRIGGER reject_code_consumption BEFORE DELETE ON verification_codes
       BEGIN
         SELECT RAISE(ABORT, 'Private code-consumption failure');
       END;
     `);
     const diagnostic = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-    const body = JSON.stringify({ code: "valid-code", shortName: "Pending" });
-    const response = await register(registrationRequest(body));
+    const response = await register(registration("new-device", "Pending"));
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "Failed to register" });
     expect(diagnostic).toHaveBeenCalledWith(
       `${JSON.stringify({ level: "error", event: "registration_failed", error: "Error" })}\n`,
     );
-    expect(await database.get("SELECT id FROM users WHERE id = 'new-user'")).toBeUndefined();
-    expect(await database.get("SELECT code FROM verification_codes")).toEqual({
-      code: "valid-code",
-    });
+    expect(await database.get("SELECT id FROM users WHERE id = 'new-device'")).toBeUndefined();
 
     await database.exec("DROP TRIGGER reject_code_consumption");
-    expect((await register(registrationRequest(body))).status).toBe(200);
-  });
-
-  test("a stale code cannot overwrite an existing account", async () => {
-    await database.run(
-      "INSERT INTO verification_codes (code, user_id) VALUES ('stale-code', 'current-user')",
-    );
-
-    const response = await register(
-      registrationRequest(JSON.stringify({ code: "stale-code", shortName: "Replacement" })),
-    );
-
-    expect(response.status).toBe(404);
-    expect(await database.get("SELECT short_name FROM users WHERE id = 'current-user'")).toEqual({
-      short_name: "Current",
-    });
+    expect((await register(registration("new-device", "Pending"))).status).toBe(200);
+    expect(await database.all("SELECT * FROM verification_codes")).toEqual([]);
   });
 });
 
@@ -259,7 +299,50 @@ describe("friend location boundary", () => {
     expect(response.status).toBe(400);
   });
 
-  test("stores zero coordinates and returns other friends with distance and bearing", async () => {
+  test.each([
+    ["signed-out callers", null, "current-user"],
+    ["former group members", FORMER_MEMBER, "former-device"],
+  ])("%s cannot read or write locations", async (_caller, githubUserId, ownDevice) => {
+    signInAs(githubUserId);
+    const before = await allLocations();
+
+    const listing = await getFriends();
+    const update = await updateLocation(locationRequest(ownDevice, "10", "20"));
+
+    expect([listing.status, update.status]).toEqual([401, 401]);
+    expect(await listing.json()).toEqual({ error: "unauthorized" });
+    expect(await allLocations()).toEqual(before);
+  });
+
+  test.each(["other-user", "former-device", "legacy-device", "missing-device"])(
+    "a member cannot update %s, which they do not own",
+    async (id) => {
+      const before = await allLocations();
+      const response = await updateLocation(locationRequest(id, "10", "20"));
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "device not found" });
+      expect(await allLocations()).toEqual(before);
+    },
+  );
+
+  test("listings contain only devices owned by current group members", async () => {
+    signInAs(FRIEND);
+    const response = await getFriends();
+
+    expect(response.status).toBe(200);
+    expect(
+      z
+        .array(z.looseObject({ id: z.string() }))
+        .parse(await response.json())
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: "current-user", short_name: "Current", latitude: null, longitude: null },
+      { id: "other-user", short_name: "Other", latitude: 0, longitude: 1 },
+    ]);
+  });
+
+  test("stores zero coordinates and returns other group devices with distance and bearing", async () => {
     const response = await updateLocation(locationRequest("current-user", "0", "0"));
 
     expect(response.status).toBe(200);
@@ -294,7 +377,7 @@ describe("friend location boundary", () => {
   test("returns zero for coincident friends and a finite distance for antipodal friends", async () => {
     await database.exec(`
       UPDATE locations SET latitude = 58, longitude = 180 WHERE user_id = 'other-user';
-      INSERT INTO users VALUES ('nearby', 'Nearby');
+      INSERT INTO users (id, short_name, owner_github_id) VALUES ('nearby', 'Nearby', '${FRIEND}');
       INSERT INTO locations VALUES ('nearby', -58, 0);
     `);
 
@@ -313,9 +396,10 @@ describe("friend location boundary", () => {
     );
   });
 
-  test("returns a sanitized error when a user does not exist", async () => {
+  test("returns a sanitized error when storage fails", async () => {
+    await database.exec("DROP TABLE locations");
     const diagnostic = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-    const response = await updateLocation(locationRequest("private-missing-id", "0", "0"));
+    const response = await updateLocation(locationRequest("current-user", "0", "0"));
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "database error" });
@@ -325,7 +409,7 @@ describe("friend location boundary", () => {
   });
 });
 
-test("account status distinguishes absent accounts and code issuance preserves registered names", async () => {
+test("account status requires a member and distinguishes absent devices", async () => {
   expect(
     (await accountStatus(new NextRequest("http://localhost/api/account?id=current-user"))).status,
   ).toBe(200);
@@ -333,24 +417,13 @@ test("account status distinguishes absent accounts and code issuance preserves r
     (await accountStatus(new NextRequest("http://localhost/api/account?id=missing"))).status,
   ).toBe(204);
 
-  const response = await createVerificationCode(
-    new Request("http://localhost/api/account", {
-      method: "POST",
-      body: new URLSearchParams({ id: "current-user" }),
-    }),
-  );
-
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({});
-  expect(await database.get("SELECT short_name FROM users WHERE id = 'current-user'")).toEqual({
-    short_name: "Current",
-  });
+  signInAs(null);
   expect(
-    await database.all("SELECT code FROM verification_codes WHERE user_id = 'current-user'"),
-  ).toEqual([]);
+    (await accountStatus(new NextRequest("http://localhost/api/account?id=current-user"))).status,
+  ).toBe(401);
 });
 
-test("listings retain unlocated accounts and repeated updates preserve fractional coordinates", async () => {
+test("listings retain unlocated devices and repeated updates preserve fractional coordinates", async () => {
   const initial = await getFriends();
   expect(initial.status).toBe(200);
   expect(await initial.json()).toEqual(

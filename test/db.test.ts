@@ -68,7 +68,7 @@ test("concurrent callers can query a fresh database without demo data", async ()
 test("reopening an initialized database preserves records", async () => {
   const db = await connect();
   await db.exec(`
-    INSERT INTO users VALUES ('keep', 'KEEP');
+    INSERT INTO users VALUES ('keep', 'KEEP', '1001');
     INSERT INTO locations VALUES ('keep', 47, -122);
     INSERT INTO verification_codes (code, user_id, created_at)
     VALUES ('pending', 'new-user', '2026-01-01 12:00:00');
@@ -77,7 +77,9 @@ test("reopening an initialized database preserves records", async () => {
 
   const reopened = await connect();
 
-  expect(await reopened.all("SELECT * FROM users")).toEqual([{ id: "keep", short_name: "KEEP" }]);
+  expect(await reopened.all("SELECT * FROM users")).toEqual([
+    { id: "keep", short_name: "KEEP", owner_github_id: "1001" },
+  ]);
   expect(await reopened.all("SELECT * FROM locations")).toEqual([
     { user_id: "keep", latitude: 47, longitude: -122 },
   ]);
@@ -102,7 +104,7 @@ test("adopts the old initializer's schema while preserving pending verification 
   const db = await connect();
 
   expect(await db.all("SELECT * FROM users")).toEqual([
-    { id: "006-B4314-00", short_name: "CUSTOM" },
+    { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null },
   ]);
   expect(await db.all("SELECT * FROM locations")).toEqual([
     { user_id: "006-B4314-00", latitude: 47, longitude: -122 },
@@ -119,7 +121,7 @@ test("enforces location foreign keys on every opened application connection", as
   await expect(db.run("INSERT INTO locations VALUES ('missing', 0, 0)")).rejects.toThrow(
     "FOREIGN KEY constraint failed",
   );
-  await db.run("INSERT INTO users VALUES ('keep', 'KEEP')");
+  await db.run("INSERT INTO users (id, short_name) VALUES ('keep', 'KEEP')");
   await db.run("INSERT INTO locations VALUES ('keep', 0, 0)");
   await expect(db.run("DELETE FROM users WHERE id = 'keep'")).rejects.toThrow(
     "FOREIGN KEY constraint failed",
@@ -170,7 +172,9 @@ test("development demo seeding preserves edits and dependent locations", async (
   vi.stubEnv("SEED_DEMO_DATA", "true");
   const db = await connect();
 
-  expect(await db.all("SELECT * FROM users")).toEqual([{ id: "006-B4314-00", short_name: "LA" }]);
+  expect(await db.all("SELECT * FROM users")).toEqual([
+    { id: "006-B4314-00", short_name: "LA", owner_github_id: null },
+  ]);
   await db.exec(`
     UPDATE users SET short_name = 'CUSTOM';
     INSERT INTO locations VALUES ('006-B4314-00', 47, -122);
@@ -179,7 +183,7 @@ test("development demo seeding preserves edits and dependent locations", async (
 
   const reopened = await connect();
   expect(await reopened.all("SELECT * FROM users")).toEqual([
-    { id: "006-B4314-00", short_name: "CUSTOM" },
+    { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null },
   ]);
   expect(await reopened.all("SELECT * FROM locations")).toEqual([
     { user_id: "006-B4314-00", latitude: 47, longitude: -122 },
@@ -197,16 +201,16 @@ test("production ignores the demo seed setting", async () => {
 test("registration is atomic across independent connections to the same database", async () => {
   const first = await connect();
   const second = await rawConnection();
-  await first.run("INSERT INTO verification_codes (code, user_id) VALUES ('pending', 'new-user')");
 
   const results = await Promise.all([
-    registerAccount(first, "pending", "First"),
-    registerAccount(second, "pending", "Second"),
+    registerAccount(first, "1001", "new-device", "First"),
+    registerAccount(second, "1002", "new-device", "Second"),
   ]);
 
-  const winners = results.filter((result) => result !== undefined);
-
-  expect(winners).toHaveLength(1);
-  expect(await first.all("SELECT id, short_name FROM users")).toEqual(winners);
-  expect(await second.all("SELECT * FROM verification_codes")).toEqual([]);
+  expect(results.filter((result) => result !== undefined)).toHaveLength(1);
+  // The surviving row is one registration's complete name and owner, never a mix of both.
+  expect([
+    [{ id: "new-device", short_name: "First", owner_github_id: "1001" }],
+    [{ id: "new-device", short_name: "Second", owner_github_id: "1002" }],
+  ]).toContainEqual(await second.all("SELECT * FROM users"));
 });

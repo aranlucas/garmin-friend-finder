@@ -1,22 +1,57 @@
 import { render, screen } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import type { Session } from "next-auth";
+import { type Database } from "sqlite";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import DashboardPage from "@/app/dashboard/page";
+import { openDatabase } from "@/lib/db";
 
-// oxlint-disable-next-line anti-slop/no-module-mocking -- Isolate server authentication/storage and browser-only Leaflet while asserting server-rendered coordinates.
-vi.mock("@/auth", () => ({ auth: vi.fn().mockResolvedValue({ user: { name: "Friend" } }) }));
+interface SignedInState {
+  session: Session | null;
+}
 
-// oxlint-disable-next-line anti-slop/no-module-mocking -- Isolate server authentication/storage and browser-only Leaflet while asserting server-rendered coordinates.
-vi.mock("@/services/friends", () => ({
-  getFriendsWithLocations: vi
-    .fn()
-    .mockResolvedValue([{ id: "zero", short_name: "Equator friend", latitude: 0, longitude: 0 }]),
-}));
+const auth = vi.hoisted((): SignedInState => ({ session: null }));
 
-// oxlint-disable-next-line anti-slop/no-module-mocking -- Isolate server authentication/storage and browser-only Leaflet while asserting server-rendered coordinates.
+// oxlint-disable-next-line anti-slop/no-module-mocking -- Isolate server authentication and browser-only Leaflet while asserting server-rendered coordinates from a real SQLite database.
+vi.mock("@/auth", () => ({ auth: () => Promise.resolve(auth.session) }));
+
+// oxlint-disable-next-line anti-slop/no-module-mocking -- Isolate server authentication and browser-only Leaflet while asserting server-rendered coordinates from a real SQLite database.
 vi.mock("@/components/map-wrapper", () => ({ MapWrapper: () => null }));
 
-test("dashboard displays located friends at zero latitude and longitude", async () => {
+let database: Database;
+let previousPromise: Promise<Database> | undefined;
+
+beforeEach(async () => {
+  vi.stubEnv("ALLOWED_GITHUB_USER_IDS", "1001,1002");
+  auth.session = { user: { id: "1002", name: "Friend" }, expires: "2099-01-01T00:00:00.000Z" };
+  previousPromise = globalThis.dbPromise;
+  database = await openDatabase(":memory:");
+  globalThis.dbPromise = Promise.resolve(database);
+  await database.exec(`
+    INSERT INTO users (id, short_name, owner_github_id) VALUES
+      ('zero', 'Equator friend', '1001'),
+      ('former', 'Former member', '2001'),
+      ('legacy', 'Unowned device', NULL);
+    INSERT INTO locations VALUES ('zero', 0, 0), ('former', 1, 1), ('legacy', 2, 2);
+  `);
+});
+
+afterEach(async () => {
+  globalThis.dbPromise = previousPromise;
+  await database.close();
+  vi.unstubAllEnvs();
+});
+
+test("dashboard displays the group's located devices, including zero latitude and longitude", async () => {
   render(await DashboardPage());
+
   expect(screen.getByText("Equator friend")).toBeDefined();
   expect(screen.getByText("Location: 0.000000, 0.000000")).toBeDefined();
+  expect(screen.queryByText("Former member")).toBeNull();
+  expect(screen.queryByText("Unowned device")).toBeNull();
+});
+
+test("signed-in accounts outside the group are redirected before locations load", async () => {
+  auth.session = { user: { id: "2001", name: "Former" }, expires: "2099-01-01T00:00:00.000Z" };
+
+  await expect(DashboardPage()).rejects.toThrow("NEXT_REDIRECT");
 });
