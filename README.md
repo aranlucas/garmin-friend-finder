@@ -12,7 +12,7 @@ The map shows stored coordinates; there is no live refresh, Garmin Connect integ
 
 ## Try it locally
 
-Requirements: Node.js 26 and pnpm 12.26.
+Requirements: Node.js 26 and pnpm 12.30.
 
 ```sh
 pnpm install
@@ -90,9 +90,8 @@ are retained for reconciliation. Unmapped devices stay hidden and read-only.
 ## Checks
 
 ```sh
-pnpm format:check
-pnpm lint
-pnpm typecheck
-pnpm test
+pnpm check
 pnpm build
 ```
+
+`pnpm check` is non-mutating and runs `format:check`, `lint`, `typecheck` and `test` in that order, stopping at the first failure. Run any of them on its own for a narrower loop.
