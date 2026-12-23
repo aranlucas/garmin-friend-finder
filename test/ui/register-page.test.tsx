@@ -53,6 +53,8 @@ test("registration disables repeat clicks while its request is pending", async (
   const submitting = screen.getByRole("button", { name: "Registering…" });
 
   expect(submitting).toHaveProperty("disabled", true);
+  expect(screen.getByLabelText("Device ID")).toHaveProperty("readOnly", true);
+  expect(screen.getByLabelText("Short Name")).toHaveProperty("readOnly", true);
   fireEvent.click(submitting);
   expect(fetchRequest).toHaveBeenCalledOnce();
   pending.resolve(new Response(null, { status: 400 }));
@@ -110,4 +112,20 @@ test("a signed-out registration explains that group sign-in is required", async 
     "Sign in with shared Auth as a group member to register a device.",
   );
   expect(push).not.toHaveBeenCalled();
+});
+
+test("editing a conflicting device ID clears the stale error without resubmitting", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(null, { status: 409 }));
+
+  renderRegistration();
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+  await screen.findByRole("alert");
+
+  const device = screen.getByLabelText("Device ID");
+  expect(device).toHaveProperty("readOnly", false);
+  fireEvent.change(device, { target: { value: "other-watch" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
 });

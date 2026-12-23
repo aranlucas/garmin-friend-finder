@@ -84,7 +84,11 @@ export default function RegisterPage() {
             className="h-11"
             type="text"
             value={formData.id}
-            onChange={(e) => setFormData((prev) => ({ ...prev, id: e.target.value }))}
+            onChange={(e) => {
+              setErrorMessage("");
+              setFormData({ ...formData, id: e.target.value });
+            }}
+            readOnly={isSubmitting}
             required
           />
         </div>
@@ -100,7 +104,8 @@ export default function RegisterPage() {
             className="h-11"
             type="text"
             value={formData.shortName}
-            onChange={(e) => setFormData((prev) => ({ ...prev, shortName: e.target.value }))}
+            onChange={(e) => setFormData({ ...formData, shortName: e.target.value })}
+            readOnly={isSubmitting}
             required
           />
         </div>
