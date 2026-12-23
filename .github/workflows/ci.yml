@@ -32,14 +32,8 @@ jobs:
           cache: true
           require-lockfile: true
 
-      - name: Lint
-        run: pnpm run format:check && pnpm run lint
-
-      - name: Typecheck
-        run: pnpm run typecheck
-
-      - name: Test
-        run: pnpm test
+      - name: Check (format, lint, typecheck, test)
+        run: pnpm run check
 
       - name: Build
         run: pnpm run build
