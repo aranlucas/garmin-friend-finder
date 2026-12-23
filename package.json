@@ -13,6 +13,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test",
+    "browser:install": "e2e-web install chromium",
+    "test:e2e": "e2e run",
+    "ci": "pnpm run check && pnpm run build && pnpm run test:e2e",
     "test:watch": "vitest",
     "prepare": "husky"
   },

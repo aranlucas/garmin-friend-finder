@@ -1,3 +1,4 @@
+import { members } from "./members";
 import { randomUUID } from "node:crypto";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -24,10 +25,7 @@ test("a group member registers a device and shares its location only with the gr
   screen,
   browser,
 }) => {
-  const [ownerId, friendId] = z
-    .array(z.string().min(1))
-    .min(2)
-    .parse(process.env.ALLOWED_USER_SUBS?.split(","));
+  const [ownerId, friendId] = members;
 
   const issuer = await mockIssuer(39518);
 

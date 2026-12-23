@@ -90,8 +90,13 @@ are retained for reconciliation. Unmapped devices stay hidden and read-only.
 ## Checks
 
 ```sh
-pnpm check
-pnpm build
+pnpm run browser:install # once, or after a browser version change
+pnpm run ci
 ```
 
 `pnpm check` is non-mutating and runs `format:check`, `lint`, `typecheck` and `test` in that order, stopping at the first failure. Run any of them on its own for a narrower loop.
+
+`pnpm run ci` runs those checks, builds the production app and runs `pnpm run test:e2e`.
+The browser journey uses a fresh SQLite database and a local test issuer, so
+you can skip account and environment setup. Leave ports 3000 and 39518 free.
+On Linux, use `pnpm run browser:install --with-deps` if system libraries are missing.
