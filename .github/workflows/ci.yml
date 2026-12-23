@@ -47,19 +47,12 @@ jobs:
           key: chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/browsers.json') || hashFiles('pnpm-lock.yaml') }}
 
       - name: Install Chromium
-        run: pnpm exec e2e-web install chromium --with-deps
+        run: pnpm run browser:install --with-deps
 
-      - name: Browser registration journey
-        run: pnpm exec e2e run
+      - name: Browser journeys
+        run: pnpm run test:e2e
         env:
           E2E_TELEMETRY_DISABLED: "1"
-          DATABASE_PATH: ${{ runner.temp }}/reliability-e2e.db
-          BETTER_AUTH_SECRET: ci-only-disposable-auth-secret-no-production-access
-          BETTER_AUTH_URL: http://127.0.0.1:3000
-          BETTER_AUTH_CLIENT_ID: test
-          BETTER_AUTH_CLIENT_SECRET: fixture
-          E2E_LOCAL_AUTH: "true"
-          ALLOWED_USER_SUBS: "member-A,member-B"
 
       - name: Upload browser evidence
         if: ${{ !cancelled() }}

@@ -28,7 +28,8 @@ export async function getGroupFriendsWithLocations(
       u.id,
       u.short_name,
       l.latitude,
-      l.longitude
+      l.longitude,
+      l.updated_at
     FROM locations l
     INNER JOIN users u ON l.user_id = u.id
     WHERE u.owner_sub IN (SELECT value FROM json_each(?))`,
@@ -46,10 +47,13 @@ export async function updateOwnedDeviceLocation(
   const db = await getDb();
 
   const result = await db.run(
-    `INSERT INTO locations (user_id, latitude, longitude)
-     SELECT id, ?, ? FROM users WHERE id = ? AND owner_sub = ?
-     ON CONFLICT(user_id) DO UPDATE SET latitude = excluded.latitude, longitude = excluded.longitude`,
-    [latitude, longitude, deviceId, ownerId],
+    `INSERT INTO locations (user_id, latitude, longitude, updated_at)
+     SELECT id, ?, ?, ? FROM users WHERE id = ? AND owner_sub = ?
+     ON CONFLICT(user_id) DO UPDATE SET
+       latitude = excluded.latitude,
+       longitude = excluded.longitude,
+       updated_at = excluded.updated_at`,
+    [latitude, longitude, Date.now(), deviceId, ownerId],
   );
 
   return result.changes === 1;

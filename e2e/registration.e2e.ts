@@ -1,3 +1,4 @@
+import { members } from "./members";
 import { randomUUID } from "node:crypto";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -24,10 +25,7 @@ test("a group member registers a device and shares its location only with the gr
   screen,
   browser,
 }) => {
-  const [ownerId, friendId] = z
-    .array(z.string().min(1))
-    .min(2)
-    .parse(process.env.ALLOWED_USER_SUBS?.split(","));
+  const [ownerId, friendId] = members;
 
   const issuer = await mockIssuer(39518);
 
@@ -105,6 +103,22 @@ test("a group member registers a device and shares its location only with the gr
       latitude: 0,
       longitude: 1,
     });
+
+    const checkDashboard = async (value: string) => {
+      await browser.setCookies([
+        { url: app.baseUrl, name: sessionCookie, value, httpOnly: true, sameSite: "Lax" },
+      ]);
+      await app.open("/dashboard");
+
+      const list = screen.getByRole("region", { name: "Friends list" });
+
+      await expect(list).toContainText("CI Trail Friend");
+      await expect(list).toContainText("Location: 0.000000, 1.000000");
+      await expect(list).toContainText(/Updated \d+ seconds? ago/);
+    };
+
+    await checkDashboard(owner);
+    await checkDashboard(friend);
   } finally {
     issuer.close();
   }

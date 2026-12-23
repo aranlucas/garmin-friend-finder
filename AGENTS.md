@@ -25,3 +25,11 @@ Before hand-writing general-purpose code, use a well-maintained library: activel
 - Protect contracts, not incidental internal structure.
 - Distinguish temporary development scaffolding from checks worth maintaining.
 - Never delete or weaken a failing test just to make the suite pass.
+
+## Local verification
+
+After `pnpm install --frozen-lockfile`, run `pnpm run browser:install` once.
+`pnpm run ci` takes about 15 seconds for formatting, lint, types, Vitest, the
+production build and Chromium with disposable SQLite and local auth. Leave
+loopback ports 3000 and 39518 free. This excludes live auth, Garmin hardware
+and services, and deployment.

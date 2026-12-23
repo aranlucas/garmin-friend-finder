@@ -8,4 +8,5 @@ export interface Friend {
 export interface LocatedFriend extends Friend {
   latitude: number;
   longitude: number;
+  updated_at: number | null;
 }

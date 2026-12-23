@@ -65,7 +65,10 @@ export async function POST(request: Request) {
       friends
         .filter((friend) => friend.id !== id)
         .map((friend) => ({
-          ...friend,
+          id: friend.id,
+          short_name: friend.short_name,
+          latitude: friend.latitude,
+          longitude: friend.longitude,
           bearing: calculateBearing(lat, lon, friend.latitude, friend.longitude),
           distance: calculateDistance(lat, lon, friend.latitude, friend.longitude),
         })),
