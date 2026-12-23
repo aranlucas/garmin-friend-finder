@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sqlite3 from "sqlite3";
@@ -65,11 +65,32 @@ test("concurrent callers can query a fresh database without demo data", async ()
   expect(codes).toEqual([]);
 });
 
+test("upgrading from 005 keeps saved coordinates with an unknown update time", async () => {
+  const migrationsPath = path.join(directory, "migrations");
+  await cp("db/migrations", migrationsPath, {
+    recursive: true,
+    filter: (source) => source === "db/migrations" || /^00[1-5]-/.test(path.basename(source)),
+  });
+  const legacy = await rawConnection();
+  await legacy.migrate({ migrationsPath });
+  await legacy.exec(`
+    INSERT INTO users (id, short_name, owner_sub) VALUES ('trail', 'Trail', '1001');
+    INSERT INTO locations VALUES ('trail', 0, 1);
+  `);
+  await close(legacy);
+
+  const db = await connect();
+
+  expect(await db.all("SELECT * FROM locations")).toEqual([
+    { user_id: "trail", latitude: 0, longitude: 1, updated_at: null },
+  ]);
+});
+
 test("reopening an initialized database preserves records", async () => {
   const db = await connect();
   await db.exec(`
     INSERT INTO users VALUES ('keep', 'KEEP', NULL, '1001');
-    INSERT INTO locations VALUES ('keep', 47, -122);
+    INSERT INTO locations (user_id, latitude, longitude) VALUES ('keep', 47, -122);
     INSERT INTO verification_codes (code, user_id, created_at)
     VALUES ('pending', 'new-user', '2026-01-01 12:00:00');
   `);
@@ -81,7 +102,7 @@ test("reopening an initialized database preserves records", async () => {
     { id: "keep", short_name: "KEEP", owner_github_id: null, owner_sub: "1001" },
   ]);
   expect(await reopened.all("SELECT * FROM locations")).toEqual([
-    { user_id: "keep", latitude: 47, longitude: -122 },
+    { user_id: "keep", latitude: 47, longitude: -122, updated_at: null },
   ]);
   expect(await reopened.all("SELECT * FROM verification_codes")).toEqual([
     { code: "pending", user_id: "new-user", created_at: "2026-01-01 12:00:00" },
@@ -95,7 +116,7 @@ test("adopts the old initializer's schema while preserving pending verification 
   );
   await legacy.exec(`
     INSERT INTO users VALUES ('006-B4314-00', 'CUSTOM');
-    INSERT INTO locations VALUES ('006-B4314-00', 47, -122);
+    INSERT INTO locations (user_id, latitude, longitude) VALUES ('006-B4314-00', 47, -122);
     INSERT INTO verification_codes (code, user_id, created_at)
     VALUES ('pending', 'new-user', '2026-01-01 12:00:00');
   `);
@@ -107,7 +128,7 @@ test("adopts the old initializer's schema while preserving pending verification 
     { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null, owner_sub: null },
   ]);
   expect(await db.all("SELECT * FROM locations")).toEqual([
-    { user_id: "006-B4314-00", latitude: 47, longitude: -122 },
+    { user_id: "006-B4314-00", latitude: 47, longitude: -122, updated_at: null },
   ]);
   expect(await db.all("SELECT * FROM verification_codes")).toEqual([
     { code: "pending", user_id: "new-user", created_at: "2026-01-01 12:00:00" },
@@ -118,20 +139,20 @@ test("adopts the old initializer's schema while preserving pending verification 
 test("enforces location foreign keys on every opened application connection", async () => {
   const db = await connect();
 
-  await expect(db.run("INSERT INTO locations VALUES ('missing', 0, 0)")).rejects.toThrow(
-    "FOREIGN KEY constraint failed",
-  );
+  await expect(
+    db.run("INSERT INTO locations (user_id, latitude, longitude) VALUES ('missing', 0, 0)"),
+  ).rejects.toThrow("FOREIGN KEY constraint failed");
   await db.run("INSERT INTO users (id, short_name) VALUES ('keep', 'KEEP')");
-  await db.run("INSERT INTO locations VALUES ('keep', 0, 0)");
+  await db.run("INSERT INTO locations (user_id, latitude, longitude) VALUES ('keep', 0, 0)");
   await expect(db.run("DELETE FROM users WHERE id = 'keep'")).rejects.toThrow(
     "FOREIGN KEY constraint failed",
   );
   await close(db);
 
   const reopened = await connect();
-  await expect(reopened.run("INSERT INTO locations VALUES ('missing', 0, 0)")).rejects.toThrow(
-    "FOREIGN KEY constraint failed",
-  );
+  await expect(
+    reopened.run("INSERT INTO locations (user_id, latitude, longitude) VALUES ('missing', 0, 0)"),
+  ).rejects.toThrow("FOREIGN KEY constraint failed");
 });
 
 test("migration failure rolls back changes, closes the connection, and allows retry", async () => {
@@ -177,7 +198,7 @@ test("development demo seeding preserves edits and dependent locations", async (
   ]);
   await db.exec(`
     UPDATE users SET short_name = 'CUSTOM';
-    INSERT INTO locations VALUES ('006-B4314-00', 47, -122);
+    INSERT INTO locations (user_id, latitude, longitude) VALUES ('006-B4314-00', 47, -122);
   `);
   await close(db);
 
@@ -186,7 +207,7 @@ test("development demo seeding preserves edits and dependent locations", async (
     { id: "006-B4314-00", short_name: "CUSTOM", owner_github_id: null, owner_sub: null },
   ]);
   expect(await reopened.all("SELECT * FROM locations")).toEqual([
-    { user_id: "006-B4314-00", latitude: 47, longitude: -122 },
+    { user_id: "006-B4314-00", latitude: 47, longitude: -122, updated_at: null },
   ]);
 });
 

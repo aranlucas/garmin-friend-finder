@@ -31,7 +31,7 @@ beforeEach(async () => {
       ('zero', 'Equator friend', '1001'),
       ('former', 'Former member', '2001'),
       ('legacy', 'Unowned device', NULL);
-    INSERT INTO locations VALUES ('zero', 0, 0), ('former', 1, 1), ('legacy', 2, 2);
+    INSERT INTO locations (user_id, latitude, longitude) VALUES ('zero', 0, 0), ('former', 1, 1), ('legacy', 2, 2);
   `);
 });
 
@@ -39,6 +39,7 @@ afterEach(async () => {
   globalThis.dbPromise = previousPromise;
   await database.close();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 test("dashboard displays the group's located devices, including zero latitude and longitude", async () => {
@@ -46,8 +47,20 @@ test("dashboard displays the group's located devices, including zero latitude an
 
   expect(screen.getByText("Equator friend")).toBeDefined();
   expect(screen.getByText("Location: 0.000000, 0.000000")).toBeDefined();
+  expect(screen.getByText("Last update unknown")).toBeDefined();
   expect(screen.queryByText("Former member")).toBeNull();
   expect(screen.queryByText("Unowned device")).toBeNull();
+});
+
+test("dashboard shows elapsed time since the saved update", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-01T12:00:00Z"));
+  await database.run("UPDATE locations SET updated_at = ? WHERE user_id = 'zero'", [
+    Date.parse("2026-01-01T11:55:00Z"),
+  ]);
+
+  render(await DashboardPage());
+
+  expect(screen.getByText("Updated 5 minutes ago")).toBeDefined();
 });
 
 test("signed-in accounts outside the group are redirected before locations load", async () => {

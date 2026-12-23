@@ -6,12 +6,37 @@ import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
+const relativeTime = new Intl.RelativeTimeFormat("en");
+
+function locationAge(updatedAt: number | null, now: number) {
+  if (updatedAt === null) {
+    return "Last update unknown";
+  }
+
+  const seconds = Math.max(0, Math.floor((now - updatedAt) / 1000));
+
+  if (seconds < 60) {
+    return `Updated ${relativeTime.format(-seconds, "second")}`;
+  }
+
+  if (seconds < 3600) {
+    return `Updated ${relativeTime.format(-Math.floor(seconds / 60), "minute")}`;
+  }
+
+  if (seconds < 86400) {
+    return `Updated ${relativeTime.format(-Math.floor(seconds / 3600), "hour")}`;
+  }
+
+  return `Updated ${relativeTime.format(-Math.floor(seconds / 86400), "day")}`;
+}
+
 export default async function DashboardPage() {
   if (!(await currentMemberId())) {
     redirect("/");
   }
 
   const friends = await getGroupFriendsWithLocations(groupMemberIds());
+  const now = Date.now();
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-8 sm:px-8">
@@ -31,9 +56,12 @@ export default async function DashboardPage() {
           {friends.map((friend) => (
             <div key={friend.id} className="grid gap-1 py-4 sm:grid-cols-2 sm:items-baseline">
               <h2 className="text-lg font-semibold wrap-anywhere">{friend.short_name}</h2>
-              <p className="text-muted-foreground tabular-nums">
-                Location: {friend.latitude.toFixed(6)}, {friend.longitude.toFixed(6)}
-              </p>
+              <div className="text-muted-foreground tabular-nums">
+                <p>
+                  Location: {friend.latitude.toFixed(6)}, {friend.longitude.toFixed(6)}
+                </p>
+                <p>{locationAge(friend.updated_at, now)}</p>
+              </div>
             </div>
           ))}
         </div>

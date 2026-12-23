@@ -22,6 +22,7 @@ vi.mock("@/auth", () => ({ auth: () => Promise.resolve(auth.session) }));
 const MEMBER = "1001";
 const FRIEND = "1002";
 const FORMER_MEMBER = "2001";
+const timestamp: unknown = expect.any(Number);
 
 let database: Database;
 
@@ -44,7 +45,7 @@ beforeEach(async () => {
       ('other-user', 'Other', '${FRIEND}'),
       ('former-device', 'Former', '${FORMER_MEMBER}'),
       ('legacy-device', 'Legacy', NULL);
-    INSERT INTO locations VALUES ('other-user', 0, 1), ('former-device', 2, 3), ('legacy-device', 4, 5);
+    INSERT INTO locations (user_id, latitude, longitude) VALUES ('other-user', 0, 1), ('former-device', 2, 3), ('legacy-device', 4, 5);
   `);
 });
 
@@ -221,6 +222,7 @@ describe("registration boundary", () => {
     expect((await response).status).toBe(409);
     expect(await database.get("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual({
       user_id: "current-user",
+      updated_at: timestamp,
       latitude: 12,
       longitude: 34,
     });
@@ -342,6 +344,7 @@ describe("friend location boundary", () => {
     expect(response.status).toBe(200);
     expect(await database.get("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual({
       user_id: "current-user",
+      updated_at: timestamp,
       latitude: 0,
       longitude: 0,
     });
@@ -372,7 +375,7 @@ describe("friend location boundary", () => {
     await database.exec(`
       UPDATE locations SET latitude = 58, longitude = 180 WHERE user_id = 'other-user';
       INSERT INTO users (id, short_name, owner_sub) VALUES ('nearby', 'Nearby', '${FRIEND}');
-      INSERT INTO locations VALUES ('nearby', -58, 0);
+      INSERT INTO locations (user_id, latitude, longitude) VALUES ('nearby', -58, 0);
     `);
 
     const response = await updateLocation(locationRequest("current-user", "-58", "0"));
@@ -417,7 +420,8 @@ test("account status requires a member and distinguishes absent devices", async 
   ).toBe(401);
 });
 
-test("listings retain unlocated devices and repeated updates preserve fractional coordinates", async () => {
+test("listings retain unlocated devices and repeated updates refresh the timestamp and preserve fractional coordinates", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1700000000000);
   const initial = await getFriends();
   expect(initial.status).toBe(200);
   expect(await initial.json()).toEqual(
@@ -429,13 +433,15 @@ test("listings retain unlocated devices and repeated updates preserve fractional
   expect((await updateLocation(locationRequest("current-user", "12", "34"))).status).toBe(200);
   expect(await database.get("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual({
     user_id: "current-user",
+    updated_at: 1700000000000,
     latitude: 12,
     longitude: 34,
   });
+  clock.mockReturnValue(1700000060000);
   expect((await updateLocation(locationRequest("current-user", "-12.5", "150.25"))).status).toBe(
     200,
   );
   expect(await database.all("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual([
-    { user_id: "current-user", latitude: -12.5, longitude: 150.25 },
+    { user_id: "current-user", latitude: -12.5, longitude: 150.25, updated_at: 1700000060000 },
   ]);
 });

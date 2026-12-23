@@ -114,6 +114,7 @@ test("a group member registers a device and shares its location only with the gr
 
       await expect(list).toContainText("CI Trail Friend");
       await expect(list).toContainText("Location: 0.000000, 1.000000");
+      await expect(list).toContainText(/Updated \d+ seconds? ago/);
     };
 
     await checkDashboard(owner);
