@@ -103,6 +103,21 @@ test("a group member registers a device and shares its location only with the gr
       latitude: 0,
       longitude: 1,
     });
+
+    const checkDashboard = async (value: string) => {
+      await browser.setCookies([
+        { url: app.baseUrl, name: sessionCookie, value, httpOnly: true, sameSite: "Lax" },
+      ]);
+      await app.open("/dashboard");
+
+      const list = screen.getByRole("region", { name: "Friends list" });
+
+      await expect(list).toContainText("CI Trail Friend");
+      await expect(list).toContainText("Location: 0.000000, 1.000000");
+    };
+
+    await checkDashboard(owner);
+    await checkDashboard(friend);
   } finally {
     issuer.close();
   }
