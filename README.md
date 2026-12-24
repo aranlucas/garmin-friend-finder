@@ -19,15 +19,7 @@ pnpm run browser:install  # once; add --with-deps on Linux if libraries are miss
 pnpm run ci               # all checks, build and browser journey; needs ports 3000 and 39518
 ```
 
-Set these in `.env.local`:
-
-```dotenv
-BETTER_AUTH_URL=https://garmin-friend-finder.localhost
-BETTER_AUTH_CLIENT_ID=client-id
-BETTER_AUTH_CLIENT_SECRET=client-secret
-BETTER_AUTH_SECRET=replace-with-random-secret
-ALLOWED_USER_SUBS=first-sub,second-sub
-```
+`pnpm dev` runs under `varlock`, which reads `.env.schema` and loads the secrets from the `/garmin-friend-finder` folder (`dev`) of our self-hosted Infisical, using the login in the macOS Keychain service `infisical-personal-dev`. The folder needs `BETTER_AUTH_SECRET`, `BETTER_AUTH_CLIENT_ID`, `BETTER_AUTH_CLIENT_SECRET` and `ALLOWED_USER_SUBS` (comma-separated). Without Infisical access, set `NO_INFISICAL=true` and put the values in an ignored `.env.local`.
 
 Create the client on [Auth's operator page](https://auth.aranlucas.workers.dev/account/operator): confidential web client, authorization code, PKCE, `client_secret_basic`, scopes `openid profile email`, and callback `<BETTER_AUTH_URL>/api/auth/callback/sidequest`. Use a separate client and secret (`openssl rand -hex 32`) per deployment.
 
