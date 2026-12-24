@@ -7,6 +7,7 @@ import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { genericOAuth } from "better-auth/plugins";
 import { headers } from "next/headers";
+import { cache } from "react";
 import { groupMemberIds, isGroupMember } from "@/lib/group";
 
 const sharedIssuer = "https://auth.aranlucas.workers.dev/api/auth";
@@ -172,7 +173,8 @@ export async function readMember(
   };
 }
 
-export async function auth() {
+// The layout and page both need the member; share one lookup per server render.
+export const auth = cache(async () => {
   const requestHeaders = await headers();
 
   if (!requestHeaders.has("cookie")) {
@@ -180,4 +182,4 @@ export async function auth() {
   }
 
   return readMember(await getAuth(), requestHeaders);
-}
+});
