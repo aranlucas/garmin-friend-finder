@@ -1,38 +1,25 @@
-# Keep the crew in view when the trail gets big
+# Garmin Friend Finder
 
 [![CI](https://github.com/aranlucas/garmin-friend-finder/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aranlucas/garmin-friend-finder/actions/workflows/ci.yml)
 
-A small location-sharing prototype for outdoor groups inspired by Garmin friend tracking. Shared Auth sign-in opens a Leaflet map of saved coordinates.
+A small location-sharing prototype for outdoor groups. Members sign in with shared Auth and see each other's devices on a map of saved coordinates; only a device's owner can update its location. There is no live refresh, Garmin Connect integration or device sync.
 
 ![Illustration of hikers and friends sharing trail locations](public/trail-cover.png)
 
-_Concept artwork for the outdoor safety use case; it is not a screenshot of the app._
+_Concept artwork, not a screenshot of the app._
 
-The map shows stored coordinates; there is no live refresh, Garmin Connect integration, or device synchronization. Only shared Auth accounts on the deployment's allowlist can sign in. They form one group: members see each other's devices, and only a device's owner can update its location. See the [access model and API contracts](docs/architecture.md).
-
-## Try it locally
+## Run locally
 
 Requirements: Node.js 26 and pnpm 12.30.
 
 ```sh
 pnpm install
+pnpm dev                  # https://garmin-friend-finder.localhost; first run may ask for sudo
+pnpm run browser:install  # once; add --with-deps on Linux if libraries are missing
+pnpm run ci               # all checks, build and browser journey; needs ports 3000 and 39518
 ```
 
-Each member needs a shared Auth account. An operator with the Auth deployment's
-`D1_ACCOUNT_ID`, `D1_DATABASE_ID` and `D1_API_TOKEN` runs
-`pnpm run create-user friend@example.test "Friend"` in sidequest-labs/auth for
-each missing account, without `--admin`. Save the generated password securely
-and give it privately to that friend. Verify each account's user ID (`sub`).
-
-Use **Create client** on [Auth's operator page](https://auth.aranlucas.workers.dev/account/operator)
-after a recent sign-in with MFA. Register Friend Finder as a confidential web client
-with authorization code, PKCE, client_secret_basic and scopes `openid profile email`.
-The development callback is `https://garmin-friend-finder.localhost/api/auth/callback/sidequest`.
-Register a separate client per deployment with the exact public origin followed by
-`/api/auth/callback/sidequest`. Sign-out is local. Leave post-logout URLs empty.
-
-Set these in .env.local or the deployment's server environment. Generate a fresh
-secret per environment with `openssl rand -hex 32`.
+Set these in `.env.local`:
 
 ```dotenv
 BETTER_AUTH_URL=https://garmin-friend-finder.localhost
@@ -42,34 +29,25 @@ BETTER_AUTH_SECRET=replace-with-random-secret
 ALLOWED_USER_SUBS=first-sub,second-sub
 ```
 
-Removing a subject blocks access on the next request after restarting with the new
-allowlist. An empty list blocks sign-in. Better Auth creates and migrates its own
-SQLite file beside the app database (`DATABASE_PATH` with `.auth.db` appended).
-Keep both files private, writable and persistent.
+Create the client on [Auth's operator page](https://auth.aranlucas.workers.dev/account/operator): confidential web client, authorization code, PKCE, `client_secret_basic`, scopes `openid profile email`, and callback `<BETTER_AUTH_URL>/api/auth/callback/sidequest`. Use a separate client and secret (`openssl rand -hex 32`) per deployment.
 
-Start the development server and open [https://garmin-friend-finder.localhost](https://garmin-friend-finder.localhost). `pnpm dev` runs through [Portless](https://github.com/vercel-labs/portless) (a dev dependency); its first run may ask for `sudo` to bind port 443 and trust a local certificate.
+`ALLOWED_USER_SUBS` lists shared Auth user IDs. An empty list blocks sign-in; removing one blocks access after a restart. An operator creates missing accounts in sidequest-labs/auth with `pnpm run create-user friend@example.test "Friend"`.
+
+## Data
+
+The database defaults to `.data/friends.db`; `DATABASE_PATH` changes it (its parent directory must exist). Better Auth keeps its own file beside it, with `.auth.db` appended. Keep both private, writable and persistent. Do not use production location data for local development.
+
+`SEED_DEMO_DATA=true` adds a sample device in development. Devices without an owner stay hidden and read-only until one is assigned.
+
+## Assigning legacy device owners
+
+Stop writes and back up the database. With `DATABASE_PATH` exported and demo seeding off, apply migration 005:
 
 ```sh
-pnpm dev
+pnpm exec tsx -e 'import {getDb} from "./src/lib/db"; getDb().then(db => db.close())'
 ```
 
-The SQLite file defaults to .data/friends.db; the app creates the .data directory on first use. Set `DATABASE_PATH` in .env.local to use another file; its parent directory must already exist. The first database request applies pending migrations through the app's existing SQLite library. There is no separate initialization command or SQLite CLI requirement. Existing devices, locations, and legacy verification codes are preserved; devices registered before ownership existed stay hidden until they are [assigned an owner](docs/architecture.md#device-ownership). Do not use a production database containing real location data for local development.
-
-New databases start without demo records. To add the sample device during development, set `SEED_DEMO_DATA=true` in .env.local and restart `pnpm dev`. The seed runs when the database connection opens, preserves existing records, and is ignored in production. The sample device has no owner, so it stays hidden until you assign it one.
-
-Schema changes go in new numbered SQL files under db/migrations/. Keep previously released migrations unchanged and present: the library tracks applied versions and handles each migration's transaction. Migrations run once per process connection setup, before it is shared with callers; use a single migration runner before serving traffic if deploying multiple app processes against the same database.
-
-See [registration atomicity](docs/architecture.md#registration-atomicity) before changing account creation, and the [roadmap](ROADMAP.md) for the intended private-group access model.
-
-## Migrating device owners
-
-Stop writes and back up the database. Apply migration 005 through the normal app
-database initialization before admitting traffic. For example, with the correct
-`DATABASE_PATH` exported and demo seeding disabled, run
-`pnpm exec tsx -e 'import {getDb} from "./src/lib/db"; getDb().then(db => db.close())'`.
-Verify each legacy numeric GitHub ID and shared user ID with its owner. In a private
-SQLite CLI session opened on that database from the repo root, substitute your
-verified pairs below. Keep the mapping out of version control.
+Verify each GitHub ID and shared user ID with its owner, then open the database in the SQLite CLI from the repo root. Keep the mapping out of version control.
 
 ```sql
 .bail on
@@ -81,22 +59,4 @@ INSERT INTO owner_map VALUES ('123', 'first-sub'), ('456', 'second-sub');
 .read db/map-owners.sql
 ```
 
-The preview rolls back automatically. Review the mapped and remaining device
-counts. Resolve conflicting assignments and unknown GitHub IDs, then rerun the
-preview. Only after verifying the results, run `.read db/apply-owners.sql` in
-the same session to commit. Reruns skip assigned devices. Legacy IDs
-are retained for reconciliation. Unmapped devices stay hidden and read-only.
-
-## Checks
-
-```sh
-pnpm run browser:install # once, or after a browser version change
-pnpm run ci
-```
-
-`pnpm check` is non-mutating and runs `format:check`, `lint`, `typecheck` and `test` in that order, stopping at the first failure. Run any of them on its own for a narrower loop.
-
-`pnpm run ci` runs those checks, builds the production app and runs `pnpm run test:e2e`.
-The browser journey uses a fresh SQLite database and a local test issuer, so
-you can skip account and environment setup. Leave ports 3000 and 39518 free.
-On Linux, use `pnpm run browser:install --with-deps` if system libraries are missing.
+This is a preview that rolls back. Resolve conflicts and unknown IDs, rerun it, and only then run `.read db/apply-owners.sql` in the same session to commit.
