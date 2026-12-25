@@ -26,13 +26,13 @@ Preconditions: baseline only.
 2. Read the request the sign-in button starts. Expect the local issuer, `S256`, and this app's own callback.
 
    ```sh
-   until_ok auth_url probe; jq -Rr '[(split("?")[0]), (capture("code_challenge_method=(?<m>[^&]*)").m), (capture("redirect_uri=(?<r>[^&]*)").r | @urid)] | .[]' "$RUN/auth-url"
+   ready && until_ok auth_url probe; jq -Rr '[(split("?")[0]), (capture("code_challenge_method=(?<m>[^&]*)").m), (capture("redirect_uri=(?<r>[^&]*)").r | @urid)] | .[]' "$RUN/auth-url"
    ```
 
-3. Sign in as somebody outside the group. Expect `saw: Sign-in failed. Check that your account belongs to this group` on `/`, and `401` for their session.
+3. Sign in as somebody outside the group. Expect `saw: Sign-in did not finish. If your account belongs to this group` on `/`, and `401` for their session.
 
    ```sh
-   as outsider; quiet goto "$URL/"; quiet click "getByRole('button', { name: 'Sign in with shared Auth' })"; sees 'Sign-in failed. Check that your account belongs to this group'
+   as outsider; quiet goto "$URL/"; quiet click "getByRole('button', { name: 'Sign in with shared Auth' })"; sees 'Sign-in did not finish. If your account belongs to this group'
    pw --raw eval location.pathname; pw --raw eval "fetch('/api/friends').then((r) => r.status)"; pw screenshot --filename=refused.png > /dev/null
    ```
 
