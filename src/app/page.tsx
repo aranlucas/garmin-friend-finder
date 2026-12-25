@@ -1,7 +1,14 @@
 import Image from "next/image";
 import SignIn from "@/components/sign-in";
 
-export default function Home() {
+interface HomeProps {
+  searchParams: Promise<{ error?: string | string[] }>;
+}
+
+export default async function Home({ searchParams }: HomeProps) {
+  // Better Auth returns a refused sign-in here with an `error` code.
+  const { error } = await searchParams;
+
   return (
     <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-16">
       <header className="grid items-end gap-6 md:grid-cols-2 md:gap-12">
@@ -13,7 +20,7 @@ export default function Home() {
             See where your group last shared a location. Sign in with shared Auth to open the map
             and check each friend’s saved coordinates.
           </p>
-          <SignIn />
+          <SignIn failed={error !== undefined} />
         </div>
       </header>
       <Image

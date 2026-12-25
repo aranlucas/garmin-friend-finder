@@ -3,7 +3,11 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { auth } from "@/auth";
 
-export default async function SignIn() {
+interface SignInProps {
+  failed: boolean;
+}
+
+export default async function SignIn({ failed }: SignInProps) {
   const session = await auth();
 
   if (session) {
@@ -14,5 +18,14 @@ export default async function SignIn() {
     );
   }
 
-  return <Login />;
+  return (
+    <>
+      <Login />
+      {failed && (
+        <p role="alert" className="border-s-2 border-destructive ps-3 text-sm">
+          Sign-in failed. Check that your account belongs to this group, then try again.
+        </p>
+      )}
+    </>
+  );
 }
