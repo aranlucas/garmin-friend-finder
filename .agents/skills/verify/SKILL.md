@@ -12,7 +12,7 @@ description: Verify Garmin Friend Finder by running the production build with a 
 Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `sqlite3` and Google Chrome. Each run has its own database, proxy, ports and browser. The run builds a copy of your working tree without ignored files, so a local `.env.local` cannot change it, and runs can share a machine and a checkout. Packages install from an empty temporary home, so your own pnpm store stays untouched.
 
 ```sh
-RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT= ISSUER= ISSUER_URL=; REPO=$PWD COPY=$RUN/app; mkdir -p "$EVIDENCE" "$RUN/home" "$COPY"
+RUN=$(mktemp -d) && : > "$RUN/.verify-run" || RUN=; EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT= ISSUER= ISSUER_URL=; REPO=$PWD COPY=$RUN/app; mkdir -p "$EVIDENCE" "$RUN/home" "$COPY"
 NAME=verify.garmin-friend-finder
 free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 until_ok() { for _ in $(seq 90); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; echo "timed out: $*" >&2; return 1; }
@@ -79,7 +79,7 @@ touch "$RUN/ready"; pw close
 for pid in "$APP" "$SERVER" "$ISSUER"; do [ -z "$pid" ] || ! kill "$pid" 2> /dev/null || until_ok gone "$pid"; done
 [ -z "$PORTLESS_PORT" ] || { portless list --json | jq -c .routes; [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop; }
 [ -z "$PORTLESS_PORT" ] || lsof -nP -iTCP:"$PORTLESS_PORT${APP_PORT:+,$APP_PORT}${ISSUER_URL:+,${ISSUER_URL##*:}}" -sTCP:LISTEN || echo 'ports free'
-rm -rf "${RUN:?}"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
+[ -f "${RUN:?}/.verify-run" ] && rm -rf "$RUN"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
 ```
 
 Expect `[]`, `ports free` and no new changes.
