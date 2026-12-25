@@ -9,7 +9,7 @@ description: Verify Garmin Friend Finder by running the production build with a 
 
 ## Launch
 
-Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `sqlite3` and Google Chrome. Each run has its own database, proxy, ports and browser. Runs in separate checkouts can share a machine; one checkout has one build, so it takes one run at a time.
+Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `sqlite3` and Google Chrome. Each run has its own database, proxy, ports and browser. Runs in separate checkouts can share a machine; one checkout has one build, so it takes one run at a time. Packages install from an empty temporary home, so your own pnpm store stays untouched; the empty settings keep a local `.env.local` out.
 
 ```sh
 RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT= ISSUER= ISSUER_URL=; mkdir -p "$EVIDENCE" "$RUN/home"
@@ -17,11 +17,11 @@ NAME=verify.garmin-friend-finder; SOURCES=(src db public package.json pnpm-lock.
 free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 until_ok() { for _ in $(seq 90); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; echo "timed out: $*" >&2; return 1; }
 built_from() { find "${SOURCES[@]}" -type f -exec shasum {} + | sort -k2; }
-build() { pnpm install --frozen-lockfile && built_from > "$RUN/before" && NEXT_TELEMETRY_DISABLED=1 pnpm build && built_from | cmp - "$RUN/before" && cp "$RUN/before" .next/verify-sources; }
+build() { HOME="$RUN/home" CI=1 pnpm install --frozen-lockfile && built_from > "$RUN/before" && HOME="$RUN/home" CI=1 NEXT_TELEMETRY_DISABLED=1 pnpm build && built_from | cmp - "$RUN/before" && cp "$RUN/before" .next/verify-sources; }
 unset PORTLESS_PORT; export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0
 portless() { [ -n "$PORTLESS_PORT" ] || { echo 'no proxy was started' >&2; return 1; }; node_modules/.bin/portless "$@"; }
 issuer() { exec node --input-type=module -e 'const { mockIssuer } = await import(process.cwd() + "/test/issuer.ts"); console.log((await mockIssuer()).issuer)'; }
-app() { exec env HOME="$RUN/home" NEXT_TELEMETRY_DISABLED=1 DATABASE_PATH="$RUN/friends.db" BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL="$URL" BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture ALLOWED_USER_SUBS=member-A,member-B VERIFY_ISSUER_URL="$ISSUER_URL" node_modules/.bin/portless run --no-worktree --name $NAME env NODE_OPTIONS="--import $PWD/test/shared-auth-transport.ts" node_modules/.bin/next start --hostname 127.0.0.1; }
+app() { exec env HOME="$RUN/home" NEXT_TELEMETRY_DISABLED=1 DATABASE_PATH="$RUN/friends.db" BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL="$URL" BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture ALLOWED_USER_SUBS=member-A,member-B E2E_LOCAL_AUTH= SEED_DEMO_DATA= VERIFY_ISSUER_URL="$ISSUER_URL" node_modules/.bin/portless run --no-worktree --name $NAME env NODE_OPTIONS="--import $PWD/test/shared-auth-transport.ts" node_modules/.bin/next start --hostname 127.0.0.1; }
 gone() { ! kill -0 "$1" 2> /dev/null; }
 up() { ! kill -0 "$APP" 2> /dev/null || curl -sf "$URL/"; }
 launch() {
