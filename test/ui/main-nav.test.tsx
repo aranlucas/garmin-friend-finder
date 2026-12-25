@@ -1,15 +1,20 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import { afterEach, expect, test, vi } from "vitest";
+import { MainNav } from "@/components/main-nav";
 
-afterEach(() => vi.restoreAllMocks());
+// The auth client keeps the fetch it finds when it loads, so the stub must precede the import.
+const fetchRequest = vi.hoisted(() => {
+  const stub = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", stub);
+
+  return stub;
+});
+
+afterEach(() => vi.unstubAllGlobals());
 
 test("sign-out failure stays visible after the menu closes and permits another attempt", async () => {
-  const fetchRequest = vi
-    .spyOn(globalThis, "fetch")
-    .mockRejectedValue(new Error("Connection lost"));
-
-  const { MainNav } = await import("@/components/main-nav");
+  fetchRequest.mockRejectedValue(new Error("Connection lost"));
   render(<MainNav user={{ id: "a", name: "Trail friend" }} />);
   fireEvent.click(screen.getByRole("button", { name: "User menu" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
