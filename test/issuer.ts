@@ -20,6 +20,25 @@ export async function mockIssuer(
   const server = createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
 
+    const url = new URL(req.url ?? "/", "http://issuer.test");
+
+    // The person who signs in next, for driving the real browser journey.
+    if (url.pathname === "/next-subject") {
+      sub = url.searchParams.get("sub") ?? "";
+
+      return void res.end(JSON.stringify({ sub }));
+    }
+
+    if (url.pathname === "/authorize") {
+      nonce = url.searchParams.get("nonce") ?? "";
+      const callback = new URL(z.string().parse(url.searchParams.get("redirect_uri")));
+      callback.searchParams.set("state", url.searchParams.get("state") ?? "");
+      callback.searchParams.set("code", "code");
+      callback.searchParams.set("iss", advertisedIssuer);
+
+      return void res.writeHead(302, { Location: callback.href }).end();
+    }
+
     if (req.url === "/oauth2/userinfo") {
       userInfoRequests++;
 
