@@ -12,6 +12,9 @@ const MAP_CONFIG = {
     zoom: 12,
   },
   BOUNDS_PADDING: 0.2,
+  // One friend, or several at one spot, has no extent: without a limit the map opens fully zoomed
+  // in, with nothing around the pin to show where it is.
+  BOUNDS_OPTIONS: { maxZoom: 15 },
   ATTRIBUTION:
     '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   TILE_URL: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
@@ -44,6 +47,7 @@ export default function FriendsMap({ friends }: Readonly<FriendsMapProps>) {
   return (
     <MapContainer
       bounds={bounds ?? undefined}
+      boundsOptions={MAP_CONFIG.BOUNDS_OPTIONS}
       zoom={bounds ? undefined : MAP_CONFIG.SEATTLE.zoom}
       center={bounds ? undefined : MAP_CONFIG.SEATTLE.position}
       className="z-0 size-full rounded-lg"
