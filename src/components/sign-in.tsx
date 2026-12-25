@@ -23,7 +23,7 @@ export default async function SignIn({ failed }: SignInProps) {
       <Login />
       {failed && (
         <p role="alert" className="border-s-2 border-destructive ps-3 text-sm">
-          Sign-in failed. Check that your account belongs to this group, then try again.
+          Sign-in did not finish. If your account belongs to this group, try again.
         </p>
       )}
     </>

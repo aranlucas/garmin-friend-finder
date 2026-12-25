@@ -9,19 +9,21 @@ description: Verify Garmin Friend Finder by running the production build with a 
 
 ## Launch
 
-Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `sqlite3` and Google Chrome. Each run has its own database, proxy, ports and browser. Runs in separate checkouts can share a machine; one checkout has one build, so it takes one run at a time. Packages install from an empty temporary home, so your own pnpm store stays untouched; the empty settings keep a local `.env.local` out.
+Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `sqlite3` and Google Chrome. Each run has its own database, proxy, ports and browser. The run builds a copy of your working tree without ignored files, so a local `.env.local` cannot change it, and runs can share a machine and a checkout. Packages install from an empty temporary home, so your own pnpm store stays untouched.
 
 ```sh
-RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT= ISSUER= ISSUER_URL=; mkdir -p "$EVIDENCE" "$RUN/home"
-NAME=verify.garmin-friend-finder; SOURCES=(src db public package.json pnpm-lock.yaml next.config.ts postcss.config.mjs tsconfig.json)
+RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT= ISSUER= ISSUER_URL=; REPO=$PWD COPY=$RUN/app; mkdir -p "$EVIDENCE" "$RUN/home" "$COPY"
+NAME=verify.garmin-friend-finder
 free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 until_ok() { for _ in $(seq 90); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; echo "timed out: $*" >&2; return 1; }
-built_from() { find "${SOURCES[@]}" -type f -exec shasum {} + | sort -k2; }
-build() { HOME="$RUN/home" CI=1 pnpm install --frozen-lockfile && built_from > "$RUN/before" && HOME="$RUN/home" CI=1 NEXT_TELEMETRY_DISABLED=1 pnpm build && built_from | cmp - "$RUN/before" && cp "$RUN/before" .next/verify-sources; }
+files() { (cd "$REPO" && comm -23 <(git ls-files -co --exclude-standard | sort -u) <(git ls-files -d | sort -u)); }
+sums() { files | (cd "$REPO" && tr '\n' '\0' | xargs -0 shasum 2> /dev/null); }
+iso() { env -u PNPM_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME HOME="${RUN:?}/home" CI=1 NEXT_TELEMETRY_DISABLED=1 "$@"; }
+build() { SUMS=$(sums); files | tar -C "$REPO" -cf - -T - | tar -xf - -C "$COPY" && (cd "$COPY" && iso pnpm install --frozen-lockfile && iso pnpm build); }
 unset PORTLESS_PORT; export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0
-portless() { [ -n "$PORTLESS_PORT" ] || { echo 'no proxy was started' >&2; return 1; }; node_modules/.bin/portless "$@"; }
-issuer() { exec node --input-type=module -e 'const { mockIssuer } = await import(process.cwd() + "/test/issuer.ts"); console.log((await mockIssuer()).issuer)'; }
-app() { exec env HOME="$RUN/home" NEXT_TELEMETRY_DISABLED=1 DATABASE_PATH="$RUN/friends.db" BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL="$URL" BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture ALLOWED_USER_SUBS=member-A,member-B E2E_LOCAL_AUTH= SEED_DEMO_DATA= VERIFY_ISSUER_URL="$ISSUER_URL" node_modules/.bin/portless run --no-worktree --name $NAME env NODE_OPTIONS="--import $PWD/test/shared-auth-transport.ts" node_modules/.bin/next start --hostname 127.0.0.1; }
+portless() { [ -n "$PORTLESS_PORT" ] || { echo 'no proxy was started' >&2; return 1; }; "$COPY/node_modules/.bin/portless" "$@"; }
+issuer() { cd "$COPY" && exec node --input-type=module -e 'const { mockIssuer } = await import(process.cwd() + "/test/issuer.ts"); console.log((await mockIssuer()).issuer)'; }
+app() { cd "$COPY" && exec env HOME="$RUN/home" NEXT_TELEMETRY_DISABLED=1 DATABASE_PATH="$RUN/friends.db" BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL="$URL" BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture ALLOWED_USER_SUBS=member-A,member-B E2E_LOCAL_AUTH= SEED_DEMO_DATA= VERIFY_ISSUER_URL="$ISSUER_URL" node_modules/.bin/portless run --no-worktree --name $NAME env NODE_OPTIONS="--import $COPY/test/shared-auth-transport.ts" node_modules/.bin/next start --hostname 127.0.0.1; }
 gone() { ! kill -0 "$1" 2> /dev/null; }
 up() { ! kill -0 "$APP" 2> /dev/null || curl -sf "$URL/"; }
 launch() {
@@ -41,15 +43,15 @@ The first request creates the database and runs every migration. There is nothin
 
 ## Doctor
 
-It changes nothing. It exits non-zero when any check fails, and `pw` and `api` refuse to run until it has passed. Run it again whenever something looks wrong.
+It changes nothing. It exits non-zero when any check fails, and `pw`, `api` and `login` refuse to run until it has passed. Run it again whenever something looks wrong.
 
 ```sh
 check() { local what=$1; shift; if "$@" > /dev/null 2>&1; then echo "ok    $what"; else echo "FAIL  $what"; BAD=1; fi; }
 route() { portless list --json | jq -e --arg host "$NAME.localhost" --argjson pid "$APP" '.routes[] | select(.hostname == $host and .pid == $pid)'; }
 listeners() { lsof -nP -iTCP:"$PORTLESS_PORT,$APP_PORT,${ISSUER_URL##*:}" -sTCP:LISTEN -Fn | grep '^n' | sort -u; }
 loopback() { [ "$(listeners | wc -l)" -ge 3 ] && ! listeners | grep -v -E '^n(127\.0\.0\.1|\[::1\]):'; }
-fresh() { built_from | cmp - .next/verify-sources; }
-serves_build() { curl -sf "$URL/" | grep -qF "$(cat .next/BUILD_ID)"; }
+fresh() { [ -n "$SUMS" ] && [ "$SUMS" = "$(sums)" ]; }
+serves_build() { curl -sf "$URL/" | grep -qF "$(cat "$COPY/.next/BUILD_ID")"; }
 issuer_up() { kill -0 "$ISSUER" && curl -sf "$ISSUER_URL/keys"; }
 signed_out() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/friends")" = 401 ]; }
 doctor() { BAD=0; rm -f "$RUN/ready"; check 'app is running' kill -0 "$APP"; check 'proxy is ours' portless doctor; check 'route belongs to our process' route; check 'every server is on loopback' loopback; check 'build matches the source' fresh; check 'serving this build' serves_build; check 'local issuer answers' issuer_up; check 'signed-out API is closed' signed_out; [ "$BAD" = 0 ] && touch "$RUN/ready"; }
@@ -75,7 +77,7 @@ This works when a server has already died. It stops the app by its own process I
 ```sh
 touch "$RUN/ready"; pw close
 for pid in "$APP" "$SERVER" "$ISSUER"; do [ -z "$pid" ] || ! kill "$pid" 2> /dev/null || until_ok gone "$pid"; done
-portless list --json | jq -c .routes; portless proxy stop
+[ -z "$PORTLESS_PORT" ] || { portless list --json | jq -c .routes; portless proxy stop; }
 [ -z "$PORTLESS_PORT" ] || lsof -nP -iTCP:"$PORTLESS_PORT${APP_PORT:+,$APP_PORT}${ISSUER_URL:+,${ISSUER_URL##*:}}" -sTCP:LISTEN || echo 'ports free'
 rm -rf "${RUN:?}"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
 ```
