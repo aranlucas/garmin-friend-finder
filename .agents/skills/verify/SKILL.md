@@ -77,7 +77,7 @@ This works when a server has already died. It stops the app by its own process I
 ```sh
 touch "$RUN/ready"; pw close
 for pid in "$APP" "$SERVER" "$ISSUER"; do [ -z "$pid" ] || ! kill "$pid" 2> /dev/null || until_ok gone "$pid"; done
-[ -z "$PORTLESS_PORT" ] || { portless list --json | jq -c .routes; portless proxy stop; }
+[ -z "$PORTLESS_PORT" ] || { portless list --json | jq -c .routes; [ -s "$PORTLESS_STATE_DIR/proxy.pid" ] && portless proxy stop; }
 [ -z "$PORTLESS_PORT" ] || lsof -nP -iTCP:"$PORTLESS_PORT${APP_PORT:+,$APP_PORT}${ISSUER_URL:+,${ISSUER_URL##*:}}" -sTCP:LISTEN || echo 'ports free'
 rm -rf "${RUN:?}"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
 ```
