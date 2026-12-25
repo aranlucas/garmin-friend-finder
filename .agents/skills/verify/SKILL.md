@@ -1,88 +1,87 @@
 ---
 name: verify
-description: Verify Garmin Friend Finder by running the production build with a disposable database and the repo's local sign-in issuer, then driving registration, the map and the location API as two members and an outsider. Use before shipping a change to src/ or db/; skip for docs-only or test-only changes.
+description: Verify Garmin Friend Finder by running the production build with a disposable database and the repo's local sign-in issuer, then driving sign-in, device registration, the location API and the map as two members and an outsider. Use before shipping a change to src/ or db/; skip for docs-only or test-only changes.
 ---
 
 # Verify garmin-friend-finder
 
-`pnpm run ci` covers the suites. This drives the running app as real members. Sign-in goes through the app's own OAuth callback; only the shared Auth server is replaced, by `test/issuer.ts`. No secrets. Run everything from the repository root in one shell.
+`pnpm run ci` covers the suites. This drives the running app as real members, through its production sign-in code. `test/shared-auth-transport.ts` sends shared Auth requests to a local issuer and refuses every other outbound request from the server. No secrets. Do not use `pnpm dev` here: it loads real ones through Varlock.
 
 ## Launch
 
-Ports 3000 and 39518 are fixed: `src/auth.ts` trusts the local issuer only there. If `lsof` prints anything, wait for that process rather than killing it.
+Run every block from the repository root, in one shell (zsh or bash). It needs Node 26, pnpm, `curl`, `jq`, `lsof`, `sqlite3` and Google Chrome. Each run has its own database, proxy, ports and browser. Runs in separate checkouts can share a machine; one checkout has one build, so it takes one run at a time.
 
 ```sh
-OUT=$(mktemp -d)
-lsof -nP -iTCP:3000 -iTCP:39518 -sTCP:LISTEN
-pnpm install --frozen-lockfile && pnpm build
-DATABASE_PATH=$OUT/friends.db BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL=http://127.0.0.1:3000 BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture E2E_LOCAL_AUTH=true ALLOWED_USER_SUBS=member-A,member-B pnpm exec next start --hostname 127.0.0.1 > $OUT/app.log 2>&1 & APP=$!
-curl -s -o /dev/null -w '%{http_code}\n' --retry 40 --retry-delay 1 --retry-connrefused http://127.0.0.1:3000/
-node --input-type=module -e '
-  import { mockIssuer } from "./test/issuer.ts";
-  const issuer = await mockIssuer(39518);
-  for (const sub of ["member-A", "member-B", "outsider"]) {
-    const { cookie } = await issuer.login((request) => fetch(request), "http://127.0.0.1:3000", sub);
-    console.log(cookie ?? "refused");
-  }' > $OUT/cookies & ISSUER=$!
-until [ "$(wc -l < $OUT/cookies)" -ge 3 ]; do sleep 1; done
-A=$(sed -n 1p $OUT/cookies); B=$(sed -n 2p $OUT/cookies); sed -n 3p $OUT/cookies
-pw() { (cd "$OUT" && npx -y @playwright/cli@latest -s=friends "$@"); }
-api() { curl -s -w ' %{http_code}\n' "$@"; }
+RUN=$(mktemp -d); EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}; APP= SERVER= APP_PORT= ISSUER= ISSUER_URL=; mkdir -p "$EVIDENCE" "$RUN/home"
+NAME=verify.garmin-friend-finder; SOURCES=(src db public package.json pnpm-lock.yaml next.config.ts postcss.config.mjs tsconfig.json)
+free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+until_ok() { for _ in $(seq 90); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; echo "timed out: $*" >&2; return 1; }
+built_from() { find "${SOURCES[@]}" -type f -exec shasum {} + | sort -k2; }
+build() { pnpm install --frozen-lockfile && built_from > "$RUN/before" && NEXT_TELEMETRY_DISABLED=1 pnpm build && built_from | cmp - "$RUN/before" && cp "$RUN/before" .next/verify-sources; }
+unset PORTLESS_PORT; export PORTLESS_STATE_DIR=$RUN/portless PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0
+portless() { [ -n "$PORTLESS_PORT" ] || { echo 'no proxy was started' >&2; return 1; }; node_modules/.bin/portless "$@"; }
+issuer() { exec node --input-type=module -e 'const { mockIssuer } = await import(process.cwd() + "/test/issuer.ts"); console.log((await mockIssuer()).issuer)'; }
+app() { exec env HOME="$RUN/home" NEXT_TELEMETRY_DISABLED=1 DATABASE_PATH="$RUN/friends.db" BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL="$URL" BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture ALLOWED_USER_SUBS=member-A,member-B VERIFY_ISSUER_URL="$ISSUER_URL" node_modules/.bin/portless run --no-worktree --name $NAME env NODE_OPTIONS="--import $PWD/test/shared-auth-transport.ts" node_modules/.bin/next start --hostname 127.0.0.1; }
+gone() { ! kill -0 "$1" 2> /dev/null; }
+up() { ! kill -0 "$APP" 2> /dev/null || curl -sf "$URL/"; }
+launch() {
+  build > "$EVIDENCE/build.log" 2>&1 < /dev/null || { echo 'STOP: build failed' >&2; tail -20 "$EVIDENCE/build.log"; return 1; }
+  export PORTLESS_PORT=$(free_port)
+  URL=http://$NAME.localhost:$PORTLESS_PORT
+  issuer > "$RUN/issuer" 2> "$EVIDENCE/issuer.log" < /dev/null & ISSUER=$!
+  until_ok test -s "$RUN/issuer" || return 1; ISSUER_URL=$(cat "$RUN/issuer")
+  app > "$EVIDENCE/app.log" 2>&1 < /dev/null & APP=$!
+  until_ok up && curl -sf "$URL/" > /dev/null || { tail -20 "$EVIDENCE/app.log"; return 1; }
+  APP_PORT=$(portless list --json | jq -r '.routes[0].port'); SERVER=$(lsof -t -nP -iTCP:"$APP_PORT" -sTCP:LISTEN)
+}
+launch && echo "serving $URL"
 ```
 
-Ready at `200` followed by `refused`: both members are signed in, and the outsider was turned away.
+The first request creates the database and runs every migration. There is nothing to seed.
+
+## Doctor
+
+It changes nothing. It exits non-zero when any check fails, and `pw` and `api` refuse to run until it has passed. Run it again whenever something looks wrong.
+
+```sh
+check() { local what=$1; shift; if "$@" > /dev/null 2>&1; then echo "ok    $what"; else echo "FAIL  $what"; BAD=1; fi; }
+route() { portless list --json | jq -e --arg host "$NAME.localhost" --argjson pid "$APP" '.routes[] | select(.hostname == $host and .pid == $pid)'; }
+listeners() { lsof -nP -iTCP:"$PORTLESS_PORT,$APP_PORT,${ISSUER_URL##*:}" -sTCP:LISTEN -Fn | grep '^n' | sort -u; }
+loopback() { [ "$(listeners | wc -l)" -ge 3 ] && ! listeners | grep -v -E '^n(127\.0\.0\.1|\[::1\]):'; }
+fresh() { built_from | cmp - .next/verify-sources; }
+serves_build() { curl -sf "$URL/" | grep -qF "$(cat .next/BUILD_ID)"; }
+issuer_up() { kill -0 "$ISSUER" && curl -sf "$ISSUER_URL/keys"; }
+signed_out() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/friends")" = 401 ]; }
+doctor() { BAD=0; rm -f "$RUN/ready"; check 'app is running' kill -0 "$APP"; check 'proxy is ours' portless doctor; check 'route belongs to our process' route; check 'every server is on loopback' loopback; check 'build matches the source' fresh; check 'serving this build' serves_build; check 'local issuer answers' issuer_up; check 'signed-out API is closed' signed_out; [ "$BAD" = 0 ] && touch "$RUN/ready"; }
+ready() { [ -f "$RUN/ready" ] || { echo 'refused: run doctor first' >&2; return 1; }; }
+pw() { ready && (cd "$EVIDENCE" && HOME="$RUN/home" npx -y @playwright/cli@0.1.27 -s="ff-$PORTLESS_PORT" "$@"); }
+quiet() { local out; out=$(pw "$@") || { echo "$out"; return 1; }; ! grep -A3 '^### Error' <<< "$out"; }
+api() { ready && curl -s -w ' %{http_code}\n' "$@"; }
+doctor && pw open "$URL/" | head -1
+```
 
 ## Drive
 
-1. Signed out. Expect `401`, and a sign-in button that leaves for `http://127.0.0.1:39518` with an `S256` challenge. The wait matters: Better Auth allows three sign-ins per 10 seconds, and Launch used them.
+Follow the [feature map](features/README.md) in order. For a narrow change, drive the features it touches and their preconditions. For a new file in `db/migrations/`, also start the app on a copy of a database made by the previous version and check that its devices are still listed.
 
-   ```sh
-   api http://127.0.0.1:3000/api/friends
-   sleep 10; pw open http://127.0.0.1:3000/
-   pw click "getByRole('button', { name: 'Sign in with shared Auth' }).first()"; sleep 1
-   pw --raw eval "[location.origin, new URLSearchParams(location.search).get('code_challenge_method')]"
-   ```
+## Evidence
 
-2. Register a device as member A, then the same ID again. Expect the browser to return to `/`, then `This device ID is already registered.`
-
-   ```sh
-   pw cookie-set better-auth.session_token "${A#*=}" --domain=127.0.0.1 --httpOnly
-   register() { pw goto http://127.0.0.1:3000/account/register; pw fill "getByLabel('Device ID', { exact: true })" "$1"; pw fill "getByLabel('Short Name')" "$2"; pw click "getByRole('button', { name: 'Register', exact: true })"; sleep 1; pw --raw eval "[location.pathname, document.querySelector('main [role=alert], form [role=alert]')?.innerText]"; }
-   register watch-1 "Trail A"; register watch-1 "Again"
-   ```
-
-3. Locations belong to their owner. Expect `404` when member B moves A's device, `200` for A, and `400` for a latitude of 91, a blank coordinate and a missing one.
-
-   ```sh
-   move() { api -b "$1" -F id=watch-1 -F "lat=$2" -F "lon=$3" http://127.0.0.1:3000/api/friends; }
-   move "$B" 45 45; move "$A" 0 -122.5; move "$A" 91 0; move "$A" " " 0
-   api -b "$A" -F id=watch-1 -F lat=1 http://127.0.0.1:3000/api/friends
-   api -b "$B" http://127.0.0.1:3000/api/friends
-   ```
-
-   Member B's list must show latitude `0`, longitude `-122.5`: zero is a real coordinate, and the refused moves left no trace.
-
-4. The dashboard as member B. Expect `Location: 0.000000, -122.500000` and one marker. Look at the picture: the map tiles need network, the marker does not.
-
-   ```sh
-   pw cookie-set better-auth.session_token "${B#*=}" --domain=127.0.0.1 --httpOnly
-   pw goto http://127.0.0.1:3000/dashboard; sleep 2
-   pw --raw eval "document.querySelector('[aria-label=\"Friends list\"]').innerText"
-   pw --raw eval "document.querySelectorAll('.leaflet-marker-icon').length"
-   pw screenshot --full-page --filename=dashboard.png
-   pw console error
-   ```
-
-For a new migration in `db/migrations/`, also start the app on a copy of a database made by the previous version and check that its devices are still listed. Real shared Auth, Garmin hardware and the deployed database are out of reach here.
+`$EVIDENCE` holds the logs and screenshots, outside the repository. Open every screenshot. Check the rows with `rows` too, not only the page.
 
 ## Clean up
 
+This works when a server has already died. It stops the app by its own process ID too, because it outlives a killed Portless wrapper.
+
 ```sh
-pw close; kill $APP $ISSUER; rm -f $OUT/cookies $OUT/friends.db*
+touch "$RUN/ready"; pw close
+for pid in "$APP" "$SERVER" "$ISSUER"; do [ -z "$pid" ] || ! kill "$pid" 2> /dev/null || until_ok gone "$pid"; done
+portless list --json | jq -c .routes; portless proxy stop
+[ -z "$PORTLESS_PORT" ] || lsof -nP -iTCP:"$PORTLESS_PORT${APP_PORT:+,$APP_PORT}${ISSUER_URL:+,${ISSUER_URL##*:}}" -sTCP:LISTEN || echo 'ports free'
+rm -rf "${RUN:?}"; git status --short; ls "$EVIDENCE" && echo "evidence: $EVIDENCE"
 ```
 
-Screenshots stay in `$OUT`.
+Expect `[]`, `ports free` and no new changes.
 
 ## Report
 
-List the journeys driven, the values printed, and the screenshot paths. Say that sign-in used the local issuer. If the build or start failed, quote the error from the terminal or `$OUT/app.log`.
+List the features driven, the values printed and the screenshot paths. Say that sign-in used the local issuer. Not covered: real shared Auth, Garmin hardware and the deployed database. If launch failed, quote `build.log` or `app.log`.
