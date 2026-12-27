@@ -4,10 +4,8 @@
     "./node_modules/@aranlucas/oxforge/configs/recommended.json",
     "./node_modules/@aranlucas/oxforge/configs/nextjs.json",
     "./node_modules/@aranlucas/oxforge/configs/vitest.json",
-    "./node_modules/@aranlucas/oxforge/configs/tailwind.json",
-    "./node_modules/@aranlucas/oxforge/configs/type-aware.json"
+    "./node_modules/@aranlucas/oxforge/configs/tailwind.json"
   ],
-  "plugins": ["import", "typescript", "unicorn", "react", "nextjs"],
   "env": {
     "browser": true,
     "node": true,
@@ -25,22 +23,8 @@
     }
   },
   "ignorePatterns": [
-    ".next/**",
     "out/**",
-    "build/**",
-    "node_modules/**",
     "public/**",
-    ".agent/**",
-    ".agents/**",
-    ".claude/**",
-    ".codex/**",
-    ".continue/**",
-    ".cursor/**",
-    ".gemini/**",
-    ".opencode/**",
-    ".pi/**",
-    ".roo/**",
-    ".windsurf/**",
     "**/node_modules/**",
     "**/dist/**",
     "**/build/**",

@@ -126,16 +126,15 @@ let instance: ReturnType<typeof createAuth> | undefined;
 export function getAuth() {
   if (!instance) {
     const path = (process.env.DATABASE_PATH ?? ".data/friends.db") + ".auth.db";
-    mkdirSync(dirname(path), { recursive: true });
+
+    // Only the default directory is created; a configured path's directory must already exist.
+    if (process.env.DATABASE_PATH === undefined) {
+      mkdirSync(dirname(path), { recursive: true });
+    }
+
     const db = new DatabaseSync(path);
 
-    const localIssuer =
-      process.env.BETTER_AUTH_URL === "http://127.0.0.1:3000" &&
-      process.env.E2E_LOCAL_AUTH === "true"
-        ? "http://127.0.0.1:39518"
-        : undefined;
-
-    instance = createAuth(db, localIssuer).catch((error: Error) => {
+    instance = createAuth(db).catch((error: Error) => {
       instance = undefined;
       db.close();
       throw error;

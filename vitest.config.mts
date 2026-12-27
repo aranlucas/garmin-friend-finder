@@ -10,9 +10,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "node",
-          environment: "node",
           include: ["test/**/*.test.ts"],
-          globals: false,
         },
       },
       {
@@ -22,7 +20,6 @@ export default defineConfig({
           environment: "jsdom",
           include: ["test/ui/**/*.test.tsx"],
           setupFiles: ["./test/setup.ts"],
-          globals: false,
         },
       },
     ],

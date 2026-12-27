@@ -1,6 +1,6 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
-import { ThemeProvider } from "@/components/theme-provider";
+import { ThemeProvider } from "next-themes";
 import { MainNav } from "@/components/main-nav";
 import { auth } from "@/auth";
 import type { ReactNode } from "react";

@@ -28,7 +28,9 @@ Preconditions: baseline helpers from the [feature map](README.md).
 
    ```sh
    register() { quiet goto "$URL/account/register"; quiet fill "getByLabel('Device ID', { exact: true })" "$1"; quiet fill "getByLabel('Short Name')" "$2"; quiet click "getByRole('button', { name: 'Register', exact: true })"; }
-   register watch-1 'Trail A'; sees 'Reading the map'; register watch-1 'Again'; sees 'This device ID is already registered.'; rows
+   register watch-1 'Trail A'
+   pw --raw run-code "async page => { await page.getByRole('link', { name: 'Register Device', exact: true }).waitFor({ timeout: 20000 }); return 'saw: Register Device' }"
+   register watch-1 'Again'; sees 'This device ID is already registered.'; rows
    pw screenshot --filename=register.png > /dev/null
    ```
 

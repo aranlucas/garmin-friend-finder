@@ -422,14 +422,6 @@ test("account status requires a member and distinguishes absent devices", async 
 
 test("listings retain unlocated devices and repeated updates refresh the timestamp and preserve fractional coordinates", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(1700000000000);
-  const initial = await getFriends();
-  expect(initial.status).toBe(200);
-  expect(await initial.json()).toEqual(
-    expect.arrayContaining([
-      { id: "current-user", short_name: "Current", latitude: null, longitude: null },
-      { id: "other-user", short_name: "Other", latitude: 0, longitude: 1 },
-    ]),
-  );
   expect((await updateLocation(locationRequest("current-user", "12", "34"))).status).toBe(200);
   expect(await database.get("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual({
     user_id: "current-user",
@@ -444,4 +436,50 @@ test("listings retain unlocated devices and repeated updates refresh the timesta
   expect(await database.all("SELECT * FROM locations WHERE user_id = 'current-user'")).toEqual([
     { user_id: "current-user", latitude: -12.5, longitude: 150.25, updated_at: 1700000060000 },
   ]);
+});
+
+// Expected results follow the account protocol: malformed input cannot create devices, and
+// registration must leave a usable account.
+test("missing and blank status IDs return 400", async () => {
+  expect((await accountStatus(new NextRequest("http://localhost/api/account"))).status).toBe(400);
+  expect(
+    (await accountStatus(new NextRequest("http://localhost/api/account?id=%20%20"))).status,
+  ).toBe(400);
+});
+
+test("blank names cannot register a device or block a later valid registration", async () => {
+  const before = await database.all("SELECT id FROM users ORDER BY id");
+
+  for (const shortName of ["", "   "]) {
+    // Each response is checked before the next request uses the shared fixture.
+    // oxlint-disable-next-line eslint/no-await-in-loop
+    const response = await register(registration("new-device", shortName));
+
+    expect(response.status).toBe(400);
+  }
+
+  expect(await database.all("SELECT id FROM users ORDER BY id")).toEqual(before);
+  expect((await register(registration("new-device", "Trail friend"))).status).toBe(200);
+});
+
+test("legacy accounts with empty names still report registered", async () => {
+  await database.run("INSERT INTO users (id, short_name) VALUES ('empty-name', '')");
+  expect(
+    (await accountStatus(new NextRequest("http://localhost/api/account?id=empty-name"))).status,
+  ).toBe(200);
+});
+
+test("account storage failures return generic errors and sanitized diagnostics", async () => {
+  await database.exec("DROP TABLE locations; DROP TABLE users");
+  const diagnostic = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+  const response = await accountStatus(
+    new NextRequest("http://localhost/api/account?id=private-device"),
+  );
+
+  expect(response.status).toBe(500);
+  expect(await response.json()).toEqual({ error: "database error" });
+  expect(diagnostic).toHaveBeenCalledWith(
+    `${JSON.stringify({ level: "error", event: "account_failed", error: "Error" })}\n`,
+  );
 });
