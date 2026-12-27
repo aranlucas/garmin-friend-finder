@@ -13,8 +13,8 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Friend Finder",
-  description: "Garmin Friend Finder",
+  title: "Garmin Friend Finder",
+  description: "Share saved device locations with your outdoor group on a private map.",
 };
 
 interface RootLayoutProps {

@@ -21,7 +21,7 @@ pnpm run ci               # all checks, build and browser journey; needs ports 3
 
 `pnpm dev` runs under `varlock`, which reads `.env.schema` and loads the secrets from the `/garmin-friend-finder` folder (`dev`) of our self-hosted Infisical, using the login in the macOS Keychain service `infisical-personal-dev`. The folder needs `BETTER_AUTH_SECRET`, `BETTER_AUTH_CLIENT_ID`, `BETTER_AUTH_CLIENT_SECRET` and `ALLOWED_USER_SUBS` (comma-separated). Without Infisical access, set `NO_INFISICAL=true` and put the values in an ignored `.env.local`.
 
-Create the client on [Auth's operator page](https://auth.aranlucas.workers.dev/account/operator): confidential web client, authorization code, PKCE, `client_secret_basic`, scopes `openid profile email`, and callback `<BETTER_AUTH_URL>/api/auth/callback/sidequest`. Use a separate client and secret (`openssl rand -hex 32`) per deployment.
+Create the client on [Auth's operator page](https://auth.lucasarango.space/account/operator): confidential web client, authorization code, PKCE, `client_secret_basic`, scopes `openid profile email`, and callback `<BETTER_AUTH_URL>/api/auth/callback/sidequest`. Use a separate client and secret (`openssl rand -hex 32`) per deployment.
 
 `ALLOWED_USER_SUBS` lists shared Auth user IDs. An empty list blocks sign-in; removing one blocks access after a restart. An operator creates missing accounts in sidequest-labs/auth with `pnpm run create-user friend@example.test "Friend"`.
 
