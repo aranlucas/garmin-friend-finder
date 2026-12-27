@@ -19,16 +19,14 @@ interface MapWrapperProps {
 
 export function MapWrapper({ friends }: MapWrapperProps) {
   return (
-    <div className="size-full">
-      <ErrorBoundary
-        fallback={
-          <div className="flex size-full items-center justify-center rounded-lg bg-muted p-4 text-center text-muted-foreground">
-            Map unavailable. Read the saved coordinates in the friends list below.
-          </div>
-        }
-      >
-        <FriendsMap friends={friends} />
-      </ErrorBoundary>
-    </div>
+    <ErrorBoundary
+      fallback={
+        <div className="flex size-full items-center justify-center rounded-lg bg-muted p-4 text-center text-muted-foreground">
+          Map unavailable. Read the saved coordinates in the friends list below.
+        </div>
+      }
+    >
+      <FriendsMap friends={friends} />
+    </ErrorBoundary>
   );
 }

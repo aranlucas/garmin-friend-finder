@@ -1,6 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { test, expect, vi, afterEach } from "vitest";
-import { createAuth, readMember } from "@/auth";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createAuth, getAuth, readMember } from "@/auth";
 import { mockIssuer } from "./issuer";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -88,18 +91,10 @@ test.each([
   }
 });
 
-test("the confidential issuer rejects POST body credentials", async () => {
-  const upstream = await mockIssuer();
+test("a configured database path whose folder is missing fails instead of creating the folder", () => {
+  const missing = path.join(mkdtempSync(path.join(tmpdir(), "friends-")), "unmounted");
+  vi.stubEnv("DATABASE_PATH", path.join(missing, "friends.db"));
 
-  try {
-    const response = await fetch(upstream.issuer + "/token", {
-      method: "POST",
-      body: new URLSearchParams({ client_id: "test", client_secret: "fixture" }),
-    });
-
-    expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "invalid_client" });
-  } finally {
-    upstream.close();
-  }
+  expect(() => getAuth()).toThrow("unable to open database file");
+  expect(existsSync(missing)).toBe(false);
 });

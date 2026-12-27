@@ -24,10 +24,7 @@ export async function GET(request: NextRequest) {
 
     return user ? NextResponse.json({}, { status: 200 }) : new Response(null, { status: 204 });
   } catch (error) {
-    reportServerError(
-      "account_failed",
-      error instanceof Error ? error : new Error("Non-error value thrown"),
-    );
+    reportServerError("account_failed", error);
 
     return NextResponse.json({ error: "database error" }, { status: 500 });
   }

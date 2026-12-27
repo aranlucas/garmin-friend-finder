@@ -1,7 +1,5 @@
-// Preload for the verify skill: NODE_OPTIONS="--import ./test/shared-auth-transport.ts".
-// Native option it replaces: E2E_LOCAL_AUTH in src/auth.ts, which only works on ports 3000 and
-// 39518, so two runs cannot share a machine. This sends the shared Auth server's requests to
-// the issuer in test/issuer.ts and refuses every other outbound request.
+// The production Auth plugin uses the shared issuer and has no per-request transport option.
+// Preload only for the browser journeys and local verification. Keep requests on loopback.
 const sharedAuth = "https://auth.aranlucas.workers.dev/api/auth";
 
 export function issuerTransport(issuer: string, send: typeof fetch): typeof fetch {

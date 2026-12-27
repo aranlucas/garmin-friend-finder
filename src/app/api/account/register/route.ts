@@ -37,10 +37,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(user);
   } catch (error) {
-    reportServerError(
-      "registration_failed",
-      error instanceof Error ? error : new Error("Non-error value thrown"),
-    );
+    reportServerError("registration_failed", error);
 
     return NextResponse.json({ error: "Failed to register" }, { status: 500 });
   }

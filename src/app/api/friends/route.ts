@@ -28,7 +28,7 @@ export async function GET() {
 
     return NextResponse.json(friends);
   } catch (error) {
-    return friendsError(error instanceof Error ? error : new Error("Non-error value thrown"));
+    return friendsError(error);
   }
 }
 
@@ -74,12 +74,12 @@ export async function POST(request: Request) {
         })),
     );
   } catch (error) {
-    return friendsError(error instanceof Error ? error : new Error("Non-error value thrown"));
+    return friendsError(error);
   }
 }
 
-function friendsError(error: Error) {
-  reportServerError("friends_failed", error);
+function friendsError(cause: unknown) {
+  reportServerError("friends_failed", cause);
 
   return NextResponse.json({ error: "database error" }, { status: 500 });
 }
