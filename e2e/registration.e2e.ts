@@ -89,10 +89,28 @@ test("a group member registers a device and shares its location only with the gr
     const location = await fetch(`${app.baseUrl}/api/friends`, {
       method: "POST",
       headers: signedIn(owner),
-      body: new URLSearchParams({ id, lat: "0", lon: "1" }),
+      body: new URLSearchParams({
+        id,
+        lat: "0",
+        lon: "1",
+        recorded_at: String(Date.now() - 3600000),
+      }),
     });
 
     expect(location.status).toBe(200);
+
+    const delayed = await fetch(`${app.baseUrl}/api/friends`, {
+      method: "POST",
+      headers: signedIn(owner),
+      body: new URLSearchParams({
+        id,
+        lat: "2",
+        lon: "3",
+        recorded_at: String(Date.now() - 7200000),
+      }),
+    });
+
+    expect(delayed.status).toBe(409);
 
     const friends = await fetch(`${app.baseUrl}/api/friends`, { headers: signedIn(friend) });
     const saved = savedFriends.parse(await friends.json());
@@ -114,7 +132,7 @@ test("a group member registers a device and shares its location only with the gr
 
       await expect(list).toContainText("CI Trail Friend");
       await expect(list).toContainText("Location: 0.000000, 1.000000");
-      await expect(list).toContainText(/Updated \d+ seconds? ago/);
+      await expect(list).toContainText("Updated 1 hour ago");
     };
 
     await checkDashboard(owner);

@@ -68,10 +68,16 @@ function registration(id: string, shortName: string): Request {
   return registrationRequest(JSON.stringify({ id, shortName }));
 }
 
-function locationRequest(id: string, lat: string, lon: string): Request {
+function locationRequest(id: string, lat: string, lon: string, recordedAt?: string): Request {
+  const body = new URLSearchParams({ id, lat, lon });
+
+  if (recordedAt !== undefined) {
+    body.set("recorded_at", recordedAt);
+  }
+
   return new Request("http://localhost/api/friends", {
     method: "POST",
-    body: new URLSearchParams({ id, lat, lon }),
+    body,
   });
 }
 
@@ -337,6 +343,47 @@ describe("friend location boundary", () => {
       { id: "other-user", short_name: "Other", latitude: 0, longitude: 1 },
     ]);
   });
+
+  test("only a newer observation replaces a saved position, including legacy rows", async () => {
+    signInAs(FRIEND);
+
+    const device = "other-user";
+
+    const share = (time: string, lat: string) =>
+      updateLocation(locationRequest(device, lat, "1", time));
+
+    expect((await share("1700000000000", "10")).status).toBe(200);
+    const saved = await allLocations();
+
+    const delayed = await share("1699999999999", "20");
+    expect(delayed.status).toBe(409);
+    expect(await delayed.json()).toEqual({ error: "location is not newer" });
+    expect((await share("1700000000000", "20")).status).toBe(409);
+
+    signInAs(MEMBER);
+    expect((await share("1699999999999", "30")).status).toBe(404);
+    expect(await allLocations()).toEqual(saved);
+
+    signInAs(FRIEND);
+    expect((await share("1700000000001", "40")).status).toBe(200);
+    expect(
+      await database.get("SELECT latitude, updated_at FROM locations WHERE user_id = 'other-user'"),
+    ).toEqual({
+      latitude: 40,
+      updated_at: 1700000000001,
+    });
+  });
+
+  test.each(["", "-1", "1.5", "bad", "1700000000001"])(
+    "rejects invalid or future recorded_at %j without writing",
+    async (value) => {
+      vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+      const before = await allLocations();
+      const response = await updateLocation(locationRequest("current-user", "0", "1", value));
+      expect(response.status).toBe(400);
+      expect(await allLocations()).toEqual(before);
+    },
+  );
 
   test("stores zero coordinates and returns other group devices with distance and bearing", async () => {
     const response = await updateLocation(locationRequest("current-user", "0", "0"));
