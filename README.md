@@ -31,6 +31,12 @@ The database defaults to `.data/friends.db`; `DATABASE_PATH` changes it (its par
 
 `SEED_DEMO_DATA=true` adds a sample device in development. Devices without an owner stay hidden and read-only until one is assigned.
 
+## Sharing a saved position
+
+Send form fields `id`, `lat` and `lon` to `POST /api/friends` as the device owner. For delayed uploads, include `recorded_at` as nonnegative Unix milliseconds so the dashboard shows the age of the observation. Without it, the server uses request arrival time and cannot detect delays before upload.
+
+A malformed or future time returns HTTP 400. An observation older than or equal to the saved time returns HTTP 409 and leaves the position unchanged. A position with unknown time accepts its first dated update.
+
 ## Assigning legacy device owners
 
 Stop writes and back up the database. With `DATABASE_PATH` exported and demo seeding off, apply migration 005:

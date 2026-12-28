@@ -37,13 +37,14 @@ export async function getGroupFriendsWithLocations(
   );
 }
 
-/** Stores the location only for a device the owner registered; returns whether it was stored. */
+/** Check ownership and freshness atomically, even when requests finish out of order. */
 export async function updateOwnedDeviceLocation(
   ownerId: string,
   deviceId: string,
   latitude: number,
   longitude: number,
-): Promise<boolean> {
+  recordedAt: number,
+): Promise<"stored" | "stale" | "missing"> {
   const db = await getDb();
 
   const result = await db.run(
@@ -52,9 +53,20 @@ export async function updateOwnedDeviceLocation(
      ON CONFLICT(user_id) DO UPDATE SET
        latitude = excluded.latitude,
        longitude = excluded.longitude,
-       updated_at = excluded.updated_at`,
-    [latitude, longitude, Date.now(), deviceId, ownerId],
+       updated_at = excluded.updated_at
+     WHERE locations.updated_at IS NULL OR excluded.updated_at > locations.updated_at`,
+    [latitude, longitude, recordedAt, deviceId, ownerId],
   );
 
-  return result.changes === 1;
+  if (result.changes === 1) {
+    return "stored";
+  }
+
+  // Only the owner may learn that a newer position exists.
+  const owned = await db.get<unknown>("SELECT id FROM users WHERE id = ? AND owner_sub = ?", [
+    deviceId,
+    ownerId,
+  ]);
+
+  return owned ? "stale" : "missing";
 }
