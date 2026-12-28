@@ -10,7 +10,7 @@ import { headers } from "next/headers";
 import { cache } from "react";
 import { groupMemberIds, isGroupMember } from "@/lib/group";
 
-const sharedIssuer = "https://auth.aranlucas.workers.dev/api/auth";
+const sharedIssuer = "https://auth.lucasarango.space/api/auth";
 
 const memberClaims = z.object({
   iss: z.literal(sharedIssuer),

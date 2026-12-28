@@ -5,7 +5,7 @@ import { z } from "zod";
 
 export async function mockIssuer(
   port = 0,
-  advertisedIssuer = "https://auth.aranlucas.workers.dev/api/auth",
+  advertisedIssuer = "https://auth.lucasarango.space/api/auth",
   algorithm = "RS256",
 ) {
   const keys = await generateKeyPair(algorithm);

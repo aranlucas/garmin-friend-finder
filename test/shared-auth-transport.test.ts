@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { mockIssuer } from "./issuer";
 import { issuerTransport } from "./shared-auth-transport";
 
-const sharedAuth = "https://auth.aranlucas.workers.dev/api/auth";
+const sharedAuth = "https://auth.lucasarango.space/api/auth";
 
 test("only shared Auth requests leave the app, and only to the local issuer", async () => {
   const upstream = await mockIssuer();
@@ -20,7 +20,7 @@ test("only shared Auth requests leave the app, and only to the local issuer", as
     expect(token.status).toBe(200);
     expect((await send(upstream.issuer + "/keys")).status).toBe(200);
 
-    await expect(send("https://auth.aranlucas.workers.dev/other")).rejects.toThrow("Blocked");
+    await expect(send("https://auth.lucasarango.space/other")).rejects.toThrow("Blocked");
     await expect(send(sharedAuth + ".example.com/keys")).rejects.toThrow("Blocked");
     await expect(send("http://127.0.0.1:1/keys")).rejects.toThrow("Blocked");
     await expect(send("https://connect.garmin.com/")).rejects.toThrow("Blocked");

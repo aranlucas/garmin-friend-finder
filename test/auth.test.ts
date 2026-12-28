@@ -70,7 +70,7 @@ test("only verified shared subjects in the current group get access", async () =
 
 test.each([
   ["https://other.example/api/auth", "RS256"],
-  ["https://auth.aranlucas.workers.dev/api/auth", "RS384"],
+  ["https://auth.lucasarango.space/api/auth", "RS384"],
 ])("rejects matching discovery and token for %s with %s", async (issuer, algorithm) => {
   const upstream = await mockIssuer(0, issuer, algorithm);
   const db = new DatabaseSync(":memory:");

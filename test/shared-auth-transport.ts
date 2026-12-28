@@ -1,6 +1,6 @@
 // The production Auth plugin uses the shared issuer and has no per-request transport option.
 // Preload only for the browser journeys and local verification. Keep requests on loopback.
-const sharedAuth = "https://auth.aranlucas.workers.dev/api/auth";
+const sharedAuth = "https://auth.lucasarango.space/api/auth";
 
 export function issuerTransport(issuer: string, send: typeof fetch): typeof fetch {
   const { hostname, origin } = new URL(issuer);
