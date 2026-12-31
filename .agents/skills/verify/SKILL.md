@@ -60,7 +60,7 @@ iso() { env -u PNPM_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -
 build() { SUMS=$(sums); files | tar -C "$REPO" -cf - -T - | tar -xf - -C "$COPY" && (cd "$COPY" && iso pnpm install --frozen-lockfile && iso pnpm build); }
 portless() { [ -n "$PORTLESS_PORT" ] && HOME="$RUN/home" "$COPY/node_modules/.bin/portless" "$@"; }
 issuer() { cd "$COPY" && exec node --input-type=module -e 'const { mockIssuer } = await import(process.cwd() + "/test/issuer.ts"); console.log((await mockIssuer()).issuer)'; }
-app() { cd "$COPY" && exec env HOME="$RUN/home" NEXT_TELEMETRY_DISABLED=1 DATABASE_PATH="$RUN/friends.db" BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL="$URL" BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture ALLOWED_USER_SUBS=member-A,member-B E2E_LOCAL_AUTH= SEED_DEMO_DATA= VERIFY_ISSUER_URL="$ISSUER_URL" node_modules/.bin/portless run --no-worktree --name "$NAME" env NODE_OPTIONS="--import $COPY/test/shared-auth-transport.ts" node_modules/.bin/next start --hostname 127.0.0.1; }
+app() { cd "$COPY" && exec env HOME="$RUN/home" NEXT_TELEMETRY_DISABLED=1 DATABASE_PATH="$RUN/friends.db" BETTER_AUTH_SECRET=disposable-local-secret-for-verification BETTER_AUTH_URL="$URL" BETTER_AUTH_CLIENT_ID=test BETTER_AUTH_CLIENT_SECRET=fixture ALLOWED_USER_SUBS=member-A,member-B SEED_DEMO_DATA= VERIFY_ISSUER_URL="$ISSUER_URL" node_modules/.bin/portless run --no-worktree --name "$NAME" env NODE_OPTIONS="--import $COPY/test/shared-auth-transport.ts" node_modules/.bin/next start --hostname 127.0.0.1; }
 up() { ! kill -0 "$APP" 2> /dev/null || curl -sf "$URL/"; }
 launch() {
   build > "$EVIDENCE/build.log" 2>&1 < /dev/null || { echo 'STOP: build failed' >&2; tail -20 "$EVIDENCE/build.log"; return 1; }
