@@ -3,3 +3,11 @@ allowBuilds:
   sqlite3: true
 minimumReleaseAgeExclude:
   - "@aranlucas/*"
+
+# sqlite3 6.0.1 and its optional installer still request tar 7. Keep the
+# source build synchronous while using the tar 8 API in both paths.
+overrides:
+  "sqlite3@6.0.1>node-gyp": "13.2.0"
+  "sqlite3@6.0.1>tar": "8.2.3"
+patchedDependencies:
+  sqlite3@6.0.1: patches/sqlite3@6.0.1.patch
