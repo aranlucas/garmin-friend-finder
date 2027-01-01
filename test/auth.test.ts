@@ -49,6 +49,8 @@ test("only verified shared subjects in the current group get access", async () =
       ).toBeUndefined();
     }
 
+    const diagnostic = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
     for (const error of ["userinfo-disconnect", "userinfo-not-json"]) {
       // oxlint-disable-next-line no-await-in-loop -- The mock issuer serves one authorization code at a time.
       const { cookie: refused, response } = await upstream.login(
@@ -62,6 +64,11 @@ test("only verified shared subjects in the current group get access", async () =
       expect(response.status, error).toBe(302);
       expect(response.headers.get("location"), error).toContain("error=unable_to_get_user_info");
     }
+
+    expect(
+      diagnostic.mock.calls.filter(([line]) => String(line).includes('"event":"sign_in_failed"')),
+    ).toHaveLength(2);
+    diagnostic.mockRestore();
 
     // Even a valid UserInfo response cannot replace a nonce-bound ID token.
     const beforeMissing = upstream.userInfoRequests();

@@ -7,6 +7,7 @@ import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { genericOAuth } from "better-auth/plugins";
 import { headers } from "next/headers";
+import { reportServerError } from "@/lib/server-errors";
 import { cache } from "react";
 import { groupMemberIds, isGroupMember } from "@/lib/group";
 
@@ -109,7 +110,13 @@ export async function createAuth(database: DatabaseSync, discoveryBase = sharedI
 
               // Better Auth does not catch errors from this hook. A null profile sends the person
               // back with a sign-in error instead of leaving them on a blank HTTP 500.
-              return memberProfile(discoveryBase, tokens.accessToken, claims.sub).catch(() => null);
+              return memberProfile(discoveryBase, tokens.accessToken, claims.sub).catch(
+                (error: Error) => {
+                  reportServerError("sign_in_failed", error);
+
+                  return null;
+                },
+              );
             },
           },
         ],
