@@ -6,8 +6,9 @@ import { registerAccount } from "@/services/accounts";
 import { z } from "zod";
 
 const registrationSchema = z.object({
-  id: z.string().refine((id) => id.trim().length > 0),
-  shortName: z.string().refine((name) => name.trim().length > 0),
+  // A pasted trailing space is invisible, but would make uploads for the real ID return 404.
+  id: z.string().trim().min(1),
+  shortName: z.string().trim().min(1),
 });
 
 export async function POST(request: Request) {

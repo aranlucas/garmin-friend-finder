@@ -125,6 +125,13 @@ describe("registration boundary", () => {
     });
   });
 
+  test("spaces around a pasted device ID do not stop its location uploads", async () => {
+    const response = await register(registration(" new-device ", " Trail friend "));
+
+    expect(await response.json()).toEqual({ id: "new-device", short_name: "Trail friend" });
+    expect((await updateLocation(locationRequest("new-device", "1", "2"))).status).toBe(200);
+  });
+
   test("independent registrations can share the connection concurrently", async () => {
     const responses = await Promise.all([
       register(registration("new-device", "First")),

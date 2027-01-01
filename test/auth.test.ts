@@ -49,6 +49,20 @@ test("only verified shared subjects in the current group get access", async () =
       ).toBeUndefined();
     }
 
+    for (const error of ["userinfo-disconnect", "userinfo-not-json"]) {
+      // oxlint-disable-next-line no-await-in-loop -- The mock issuer serves one authorization code at a time.
+      const { cookie: refused, response } = await upstream.login(
+        local.handler,
+        origin,
+        "member-A",
+        error,
+      );
+
+      expect(refused, error).toBeUndefined();
+      expect(response.status, error).toBe(302);
+      expect(response.headers.get("location"), error).toContain("error=unable_to_get_user_info");
+    }
+
     // Even a valid UserInfo response cannot replace a nonce-bound ID token.
     const beforeMissing = upstream.userInfoRequests();
     const missing = await upstream.login(local.handler, origin, "member-B", "absent");

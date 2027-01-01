@@ -107,7 +107,9 @@ export async function createAuth(database: DatabaseSync, discoveryBase = sharedI
                 return null;
               }
 
-              return memberProfile(discoveryBase, tokens.accessToken, claims.sub);
+              // Better Auth does not catch errors from this hook. A null profile sends the person
+              // back with a sign-in error instead of leaving them on a blank HTTP 500.
+              return memberProfile(discoveryBase, tokens.accessToken, claims.sub).catch(() => null);
             },
           },
         ],

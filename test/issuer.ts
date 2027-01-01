@@ -48,6 +48,14 @@ export async function mockIssuer(
         return;
       }
 
+      if (fault === "userinfo-disconnect") {
+        return void res.destroy();
+      }
+
+      if (fault === "userinfo-not-json") {
+        return void res.end("<html>Starting</html>");
+      }
+
       return void res.end(
         JSON.stringify({
           sub: fault === "mismatch" ? "other" : sub,
@@ -169,7 +177,7 @@ export async function mockIssuer(
         .find((c) => c.startsWith("better-auth.session_token="))
         ?.split(";")[0];
 
-      return { params, cookie, redirect };
+      return { params, cookie, redirect, response };
     },
   };
 }
